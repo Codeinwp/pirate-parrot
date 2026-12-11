@@ -266,7 +266,9 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 			$this->assertSame( '', TI_Parrot_Easy_MCP::host_name( $address ), $address );
 		}
 		$this->assertSame( 'claude.ai', TI_Parrot_Easy_MCP::host_name( 'claude.ai' ) );
-		$this->assertSame( '3d-print.example', TI_Parrot_Easy_MCP::host_name( '3d-print.example' ) );
+		foreach ( array( '3d-print.example', 'vendor.3dtools', '3dprinter' ) as $name ) {
+			$this->assertSame( $name, TI_Parrot_Easy_MCP::host_name( $name ) );
+		}
 		$this->assertSame( array(), TI_Parrot_Easy_MCP::sign_in_details( array( 'redirect_host' => 'https://[fe80::1234%25en0]' ) ) );
 	}
 
