@@ -215,26 +215,26 @@ class TI_Parrot_Agent_API {
 					'parent'  => $parent ? $parent->get( 'Name' ) : '',
 				),
 				'active_plugins'      => $active_plugins,
-				'server'              => $this->get_server_facts( $request ),
+				'server'              => $this->get_server_facts(),
 			)
 		);
 	}
 
 	/**
-	 * How this request reached PHP. The agent's request is a real Bearer
-	 * request from outside the site, so what arrived here is what the
-	 * request of an external API client looks like on this server.
+	 * How this request reached PHP. The support agent sends its token both
+	 * as a Bearer header and as X-Parrot-Token, and no Basic login, so on
+	 * its request these facts show what this server does to the request of
+	 * an external API client. They are facts about this one request: a
+	 * caller that sends other headers gets other values.
 	 *
-	 * @param WP_REST_Request $request The agent's request.
-	 *
-	 * @return array{software: string, php_sapi: string, openssl: string, bearer_header_via: string, basic_login_injected: bool, proxy_headers: list<string>}
+	 * @return array{software: string, php_sapi: string, openssl: string, bearer_header_via: string, basic_login_present: bool, proxy_headers: list<string>}
 	 */
-	function get_server_facts( $request ) {
-		// 'none' means the server dropped the Authorization header before
-		// PHP: this request then authenticated through X-Parrot-Token
+	function get_server_facts() {
+		// which server variable carries a Bearer value; 'none' on a request
+		// that sent one means the server dropped it before PHP
 		$bearer_via = 'none';
 		foreach ( array( 'HTTP_AUTHORIZATION', 'REDIRECT_HTTP_AUTHORIZATION' ) as $name ) {
-			if ( ! empty( $_SERVER[ $name ] ) ) {
+			if ( isset( $_SERVER[ $name ] ) && 0 === stripos( ltrim( (string) $_SERVER[ $name ] ), 'bearer ' ) ) {
 				$bearer_via = $name;
 				break;
 			}
@@ -248,16 +248,14 @@ class TI_Parrot_Agent_API {
 			}
 		}
 
-		$sent_basic = 0 === stripos( ltrim( (string) $request->get_header( 'authorization' ) ), 'basic ' );
-
 		return array(
 			'software'             => isset( $_SERVER['SERVER_SOFTWARE'] ) ? substr( sanitize_text_field( wp_unslash( $_SERVER['SERVER_SOFTWARE'] ) ), 0, 100 ) : '',
 			'php_sapi'             => php_sapi_name(),
 			'openssl'              => defined( 'OPENSSL_VERSION_TEXT' ) ? OPENSSL_VERSION_TEXT : '',
 			'bearer_header_via'    => $bearer_via,
-			// the agent never sends Basic credentials, so a username or
-			// password PHP sees here was attached by the server
-			'basic_login_injected' => ! $sent_basic && ( isset( $_SERVER['PHP_AUTH_USER'] ) || isset( $_SERVER['PHP_AUTH_PW'] ) ),
+			// PHP holds a Basic username or password for this request: on a
+			// request that sent none, the server attached it
+			'basic_login_present'  => isset( $_SERVER['PHP_AUTH_USER'] ) || isset( $_SERVER['PHP_AUTH_PW'] ),
 			'proxy_headers'        => $proxy_headers,
 		);
 	}

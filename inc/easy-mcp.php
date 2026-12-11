@@ -10,9 +10,9 @@
  * version and a fatal in the product cannot break diagnostics.
  *
  * Nothing secret is read: every query names its columns from an allowlist,
- * and the hash, prefix and tool-argument columns are in none of them. The
- * only arguments read are those of sign-in events, which the product writes
- * as names and hosts, and they pass a key allowlist here as well.
+ * and the hash, prefix, credential-name and tool-argument columns are in
+ * none of them. The only arguments read are those of the product's own
+ * sign-in events, and they pass a key allowlist here as well.
  *
  * Output names avoid "token", "key", "auth" and "secret": the API's
  * key-name redaction would blank a value filed under such a name.
@@ -35,6 +35,8 @@ class TI_Parrot_Easy_MCP {
 	const DIAGNOSTICS_OPTION = 'easy_mcp_ai_diagnostics_last_run';
 
 	const MAX_CONNECTION_ROWS = 20;
+
+	const MAX_REDIRECT_HOSTS = 10;
 
 	const MAX_FAILURE_ROWS = 30;
 
@@ -165,7 +167,7 @@ class TI_Parrot_Easy_MCP {
 	/**
 	 * The last run of the product's built-in diagnostics, as it stored it.
 	 *
-	 * @return array{generated_at: string, stale: bool, summary: array<string, int>, checks: list<array<string, mixed>>}|null Null when the checks never ran.
+	 * @return array{generated_at: string, invalidated: bool, summary: array<string, int>, checks: list<array<string, mixed>>}|null Null when the checks never ran.
 	 */
 	public static function diagnostics() {
 		$report = get_option( self::DIAGNOSTICS_OPTION, null );
@@ -204,9 +206,10 @@ class TI_Parrot_Easy_MCP {
 
 		return array(
 			'generated_at' => $generated_at > 0 ? gmdate( 'c', $generated_at ) : '',
-			// the product marks its report stale when an address or permalink
-			// change made the measured results untrustworthy
-			'stale'        => 0 === $generated_at || $invalidated_at > $generated_at,
+			// an address or permalink change after the run: the measured
+			// results no longer describe the site. Age is for the reader to
+			// judge from generated_at
+			'invalidated'  => 0 === $generated_at || $invalidated_at > $generated_at,
 			'summary'      => $summary,
 			'checks'       => $checks,
 		);
@@ -214,8 +217,9 @@ class TI_Parrot_Easy_MCP {
 
 	/**
 	 * Who can connect: API credentials, registered sign-in clients, the
-	 * grants users gave them and the access those grants issued. Hashes and
-	 * the credential prefix are never selected.
+	 * grants users gave them and the access those grants issued. Hashes, the
+	 * credential prefix and the credential name (the product withholds names
+	 * from what an owner copies to support) are never selected.
 	 *
 	 * @return array<string, array{total: int, rows: list<array<string, mixed>>}>
 	 */
@@ -224,7 +228,7 @@ class TI_Parrot_Easy_MCP {
 
 		$api_access = self::rows(
 			'tokens',
-			array( 'id', 'name', 'wp_user_id', 'is_active', 'unattended', 'expires_at', 'last_used_at', 'created_at' ),
+			array( 'id', 'wp_user_id', 'is_active', 'unattended', 'expires_at', 'last_used_at', 'created_at' ),
 			array( 'site_host_hash' => 'site_host_hash IS NOT NULL AS bound_to_site_address' ),
 			$limit
 		);
@@ -257,6 +261,11 @@ class TI_Parrot_Easy_MCP {
 			unset( $client['redirect_uris'], $client['metadata_url'] );
 			$clients[ $index ] = $client;
 		}
+		foreach ( $access as $index => $row ) {
+			if ( isset( $row['resource'] ) ) {
+				$access[ $index ]['resource'] = self::endpoint( $row['resource'] );
+			}
+		}
 
 		return array(
 			'api_access' => array(
@@ -280,8 +289,9 @@ class TI_Parrot_Easy_MCP {
 
 	/**
 	 * The newest activity-log rows, failures first. A refused or failed
-	 * sign-in is written here by the product; a request with no row at its
-	 * time never reached the plugin. The product writes created_at in UTC.
+	 * sign-in is written here by the product. A missing row proves nothing:
+	 * the product writes none while its log is off or for a request its rate
+	 * limit refused. The product writes created_at in UTC.
 	 *
 	 * @return array{now: string, last_24h: list<array{status: string, total: int}>, failures: list<array<string, mixed>>, recent: list<array<string, mixed>>}
 	 */
@@ -289,9 +299,9 @@ class TI_Parrot_Easy_MCP {
 		global $wpdb;
 		$table   = $wpdb->prefix . self::TABLE_PREFIX . 'audit_log';
 		$columns = array( 'id', 'created_at', 'tool_name', 'result_status', 'auth_source', 'oauth_client_id', 'wp_user_id', 'token_id', 'duration_ms', 'error_message', 'ip_address' );
-		// tool arguments carry site content; only a sign-in event's
-		// arguments (event names start with "_") are read
-		$computed = array( 'arguments' => "IF( LEFT( tool_name, 1 ) = '_', arguments, NULL ) AS sign_in_details" );
+		// tool arguments carry site content; only the arguments of the
+		// product's own sign-in events are read
+		$computed = array( 'arguments' => "IF( tool_name IN ( '" . implode( "', '", self::sign_in_events() ) . "' ), arguments, NULL ) AS sign_in_details" );
 
 		$previous = $wpdb->suppress_errors( true );
 		$newest   = (int) $wpdb->get_var( 'SELECT MAX(id) FROM `' . $table . '`' );
@@ -321,12 +331,27 @@ class TI_Parrot_Easy_MCP {
 		);
 		$recent   = self::rows( 'audit_log', $columns, $computed, ' ORDER BY id DESC LIMIT ' . self::MAX_RECENT_ROWS );
 
+		$failures   = array_map( array( __CLASS__, 'activity_row' ), $failures );
+		$recent     = array_map( array( __CLASS__, 'activity_row' ), $recent );
+		$registered = self::registered_clients( array_merge( $failures, $recent ) );
+
 		return array(
 			'now'      => gmdate( 'Y-m-d H:i:s' ),
 			'last_24h' => $last_24h,
-			'failures' => self::present( array_map( array( __CLASS__, 'activity_row' ), $failures ) ),
-			'recent'   => self::present( array_map( array( __CLASS__, 'activity_row' ), $recent ) ),
+			'failures' => self::present( self::name_registered_clients_only( $failures, $registered ) ),
+			'recent'   => self::present( self::name_registered_clients_only( $recent, $registered ) ),
 		);
+	}
+
+	/**
+	 * The events the product itself writes while a client signs in. Their
+	 * arguments are its own words about the attempt; every other row's
+	 * arguments are what a client sent to a tool.
+	 *
+	 * @return list<string>
+	 */
+	public static function sign_in_events() {
+		return array( '_auth_failure', '_oauth_authorize', '_oauth_token', '_oauth_refresh', '_oauth_device', '_oauth_rate_limit', '_oauth_grant_revoke' );
 	}
 
 	/**
@@ -335,12 +360,17 @@ class TI_Parrot_Easy_MCP {
 	 * @return array<string, mixed>
 	 */
 	public static function activity_row( $row ) {
+		$details = isset( $row['sign_in_details'] ) ? json_decode( (string) $row['sign_in_details'], true ) : null;
+		$details = is_array( $details ) ? $details : array();
+
+		// a refresh event names its client in the details only
+		if ( empty( $row['oauth_client_id'] ) && isset( $details['client_id'] ) && is_string( $details['client_id'] ) ) {
+			$row['oauth_client_id'] = $details['client_id'];
+		}
 		if ( isset( $row['ip_address'] ) ) {
 			$row['network'] = self::network( $row['ip_address'] );
 		}
-		if ( isset( $row['sign_in_details'] ) ) {
-			$row['sign_in_details'] = self::sign_in_details( $row['sign_in_details'] );
-		}
+		$row['sign_in_details'] = self::sign_in_details( $details );
 		unset( $row['ip_address'] );
 
 		return $row;
@@ -349,23 +379,69 @@ class TI_Parrot_Easy_MCP {
 	/**
 	 * The audited fields of a sign-in event's stored details.
 	 *
-	 * @param string $json The row's arguments column.
+	 * @param array<string, mixed> $details The row's decoded arguments.
 	 *
 	 * @return array<string, string>
 	 */
-	public static function sign_in_details( $json ) {
-		$details = json_decode( (string) $json, true );
-		if ( ! is_array( $details ) ) {
-			return array();
-		}
+	public static function sign_in_details( $details ) {
 		$picked = array();
-		foreach ( array( 'stage', 'grant_type', 'error', 'reason', 'detail', 'client_id', 'redirect_host' ) as $name ) {
+		foreach ( array( 'stage', 'event', 'endpoint', 'limit', 'grant_type', 'error', 'reason', 'detail', 'redirect_host' ) as $name ) {
 			if ( isset( $details[ $name ] ) && '' !== self::text( $details[ $name ] ) ) {
 				$picked[ $name ] = self::text( $details[ $name ] );
 			}
 		}
+		if ( isset( $picked['redirect_host'] ) ) {
+			$picked['redirect_host'] = self::host_name( $picked['redirect_host'] );
+		}
 
 		return $picked;
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $rows Activity rows.
+	 *
+	 * @return list<string> The client ids in them that are registered on this site.
+	 */
+	public static function registered_clients( $rows ) {
+		global $wpdb;
+		$ids = array();
+		foreach ( $rows as $row ) {
+			if ( ! empty( $row['oauth_client_id'] ) ) {
+				$ids[ $row['oauth_client_id'] ] = true;
+			}
+		}
+		if ( empty( $ids ) ) {
+			return array();
+		}
+		$found = self::rows(
+			'oauth_clients',
+			array( 'client_id' ),
+			array(),
+			$wpdb->prepare( ' WHERE client_id IN (' . implode( ', ', array_fill( 0, count( $ids ), '%s' ) ) . ')', array_map( 'strval', array_keys( $ids ) ) )
+		);
+
+		return wp_list_pluck( $found, 'client_id' );
+	}
+
+	/**
+	 * A failed sign-in records the client id as the request sent it, which
+	 * is any text. Only an id registered here is emitted; the rest become
+	 * the fact that matters: the client is not known to this site.
+	 *
+	 * @param list<array<string, mixed>> $rows       Activity rows.
+	 * @param list<string>               $registered Client ids registered on this site.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public static function name_registered_clients_only( $rows, $registered ) {
+		foreach ( $rows as $index => $row ) {
+			if ( ! empty( $row['oauth_client_id'] ) && ! in_array( (string) $row['oauth_client_id'], $registered, true ) ) {
+				$rows[ $index ]['oauth_client_id']   = null;
+				$rows[ $index ]['client_registered'] = false;
+			}
+		}
+
+		return $rows;
 	}
 
 	/**
@@ -509,7 +585,7 @@ class TI_Parrot_Easy_MCP {
 	/**
 	 * @param string $json A JSON list of URLs.
 	 *
-	 * @return list<string> Their distinct hosts.
+	 * @return list<string> Their distinct hosts, the first MAX_REDIRECT_HOSTS.
 	 */
 	public static function hosts( $json ) {
 		$urls  = json_decode( (string) $json, true );
@@ -521,7 +597,7 @@ class TI_Parrot_Easy_MCP {
 			}
 		}
 
-		return $hosts;
+		return array_slice( $hosts, 0, self::MAX_REDIRECT_HOSTS );
 	}
 
 	/**
@@ -532,6 +608,45 @@ class TI_Parrot_Easy_MCP {
 	public static function host( $url ) {
 		$host = is_string( $url ) ? parse_url( $url, PHP_URL_HOST ) : '';
 
-		return is_string( $host ) ? $host : '';
+		return is_string( $host ) ? self::host_name( $host ) : '';
+	}
+
+	/**
+	 * @param string $host Host of a URL.
+	 *
+	 * @return string The host; a literal address is cut to its network.
+	 */
+	public static function host_name( $host ) {
+		$address = trim( $host, '[]' );
+
+		return filter_var( $address, FILTER_VALIDATE_IP ) ? self::network( $address ) : $host;
+	}
+
+	/**
+	 * Where a URL points, without what a client can hide in it: the login
+	 * part and the query are dropped. The REST route of a plain-permalink
+	 * site lives in the query, so that one parameter is kept.
+	 *
+	 * @param mixed $url URL.
+	 *
+	 * @return string "https://example.org/wp-json/…", or '' when it has no host.
+	 */
+	public static function endpoint( $url ) {
+		$parts = is_string( $url ) ? parse_url( $url ) : false;
+		if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
+			return '';
+		}
+		$endpoint  = isset( $parts['scheme'] ) ? $parts['scheme'] . '://' : '';
+		$endpoint .= self::host_name( $parts['host'] );
+		$endpoint .= isset( $parts['port'] ) ? ':' . $parts['port'] : '';
+		$endpoint .= isset( $parts['path'] ) ? $parts['path'] : '';
+
+		$query = array();
+		parse_str( isset( $parts['query'] ) ? $parts['query'] : '', $query );
+		if ( isset( $query['rest_route'] ) && is_string( $query['rest_route'] ) ) {
+			$endpoint .= '?rest_route=' . $query['rest_route'];
+		}
+
+		return $endpoint;
 	}
 }

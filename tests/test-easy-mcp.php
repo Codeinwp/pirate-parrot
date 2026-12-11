@@ -161,7 +161,7 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 		$checks      = $diagnostics['checks'];
 
 		$this->assertSame( gmdate( 'c', 1794000000 ), $diagnostics['generated_at'] );
-		$this->assertFalse( $diagnostics['stale'] );
+		$this->assertFalse( $diagnostics['invalidated'] );
 		$this->assertSame( array( 'WARN' => 1, 'PASS' => 2, 'FAIL' => 1 ), $diagnostics['summary'] );
 		$this->assertSame(
 			array( 'id' => 'e3', 'status' => 'WARN', 'label' => 'REST API authentication unmodified', 'detail' => 'Another plugin filters REST authentication.', 'fix' => 'Check the named callback.' ),
@@ -177,21 +177,21 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'bob', $json );
 	}
 
-	public function test_diagnostics_report_is_stale_after_the_product_invalidated_it() {
+	public function test_diagnostics_report_is_invalidated_after_the_product_invalidated_it() {
 		update_option( 'easy_mcp_ai_db_version', '2.5.2' );
 		$results = array( array( 'id' => 'a1', 'status' => 'PASS', 'label' => 'Login credentials reach WordPress' ) );
 
 		update_option( 'easy_mcp_ai_diagnostics_last_run', array( 'generated_at' => 1794000000, 'invalidated_at' => 1794000500, 'results' => $results ) );
 		$data = $this->product();
-		$this->assertTrue( $data['records']['diagnostics']['stale'] );
+		$this->assertTrue( $data['records']['diagnostics']['invalidated'] );
 
 		update_option( 'easy_mcp_ai_diagnostics_last_run', array( 'generated_at' => 0, 'results' => $results ) );
 		$data = $this->product();
-		$this->assertTrue( $data['records']['diagnostics']['stale'] );
+		$this->assertTrue( $data['records']['diagnostics']['invalidated'] );
 		$this->assertSame( '', $data['records']['diagnostics']['generated_at'] );
 	}
 
-	public function test_connections_never_select_hashes_and_show_hosts_only() {
+	public function test_connections_never_select_hashes_or_credential_names_and_show_hosts_only() {
 		global $wpdb;
 		update_option( 'easy_mcp_ai_db_version', '2.5.2' );
 		$this->create_table( 'tokens', 'name varchar(255) NOT NULL, token_hash varchar(64) NOT NULL, token_prefix varchar(14) NOT NULL, allowed_tools longtext NOT NULL, wp_user_id bigint(20) unsigned NOT NULL, site_host_hash varchar(64) DEFAULT NULL, last_used_at datetime DEFAULT NULL, expires_at datetime DEFAULT NULL, is_active tinyint(1) NOT NULL DEFAULT 1, unattended tinyint(1) NOT NULL DEFAULT 0, created_at datetime NOT NULL' );
@@ -199,30 +199,30 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 		$this->create_table( 'oauth_consents', 'wp_user_id bigint(20) unsigned NOT NULL, client_id varchar(64) NOT NULL, scope text NOT NULL, role_limit text DEFAULT NULL, ends_at datetime DEFAULT NULL, granted_at datetime NOT NULL, updated_at datetime DEFAULT NULL' );
 		$this->create_table( 'oauth_access_tokens', 'token_hash char(64) NOT NULL, refresh_hash char(64) DEFAULT NULL, client_id varchar(64) NOT NULL, wp_user_id bigint(20) unsigned NOT NULL, resource text NOT NULL, scope text NOT NULL, expires_at datetime NOT NULL, refresh_expires_at datetime DEFAULT NULL, is_active tinyint(1) NOT NULL DEFAULT 1, created_at datetime NOT NULL, last_used_at datetime DEFAULT NULL' );
 
-		$wpdb->insert( $wpdb->prefix . 'easy_mcp_ai_tokens', array( 'name' => 'Claude temporary connection', 'token_hash' => 'HASH-OF-API-CREDENTIAL', 'token_prefix' => 'wpmcp_PREFIX', 'allowed_tools' => '[]', 'wp_user_id' => 7, 'site_host_hash' => 'HASH-OF-HOST', 'created_at' => '2026-11-30 10:00:00' ) );
-		$wpdb->insert( $wpdb->prefix . 'easy_mcp_ai_oauth_clients', array( 'client_id' => 'client-abc', 'client_name' => 'Claude', 'redirect_uris' => wp_json_encode( array( 'https://claude.ai/api/mcp/auth_callback?state=PRIVATE-STATE', 'https://claude.ai/other' ) ), 'grant_types' => 'authorization_code refresh_token', 'scope' => 'mcp:read', 'client_secret_hash' => 'HASH-OF-CLIENT-SECRET', 'token_endpoint_auth_method' => 'none', 'metadata_url' => 'https://claude.ai/oauth/mcp-oauth-client-metadata', 'created_at' => '2026-11-30 09:00:00', 'created_by_ip' => '203.0.113.99' ) );
+		$wpdb->insert( $wpdb->prefix . 'easy_mcp_ai_tokens', array( 'name' => 'NAME-OF-JANE-CREDENTIAL', 'token_hash' => 'HASH-OF-API-CREDENTIAL', 'token_prefix' => 'wpmcp_PREFIX', 'allowed_tools' => '[]', 'wp_user_id' => 7, 'site_host_hash' => 'HASH-OF-HOST', 'created_at' => '2026-11-30 10:00:00' ) );
+		$wpdb->insert( $wpdb->prefix . 'easy_mcp_ai_oauth_clients', array( 'client_id' => 'client-abc', 'client_name' => 'Claude', 'redirect_uris' => wp_json_encode( array( 'https://claude.ai/api/mcp/auth_callback?state=PRIVATE-STATE', 'https://claude.ai/other', 'https://198.51.100.77/callback', 'http://[2001:db8:85a3::8a2e:370:7334]:8080/cb' ) ), 'grant_types' => 'authorization_code refresh_token', 'scope' => 'mcp:read', 'client_secret_hash' => 'HASH-OF-CLIENT-SECRET', 'token_endpoint_auth_method' => 'none', 'metadata_url' => 'https://claude.ai/oauth/mcp-oauth-client-metadata', 'created_at' => '2026-11-30 09:00:00', 'created_by_ip' => '203.0.113.99' ) );
 		$wpdb->insert( $wpdb->prefix . 'easy_mcp_ai_oauth_consents', array( 'wp_user_id' => 7, 'client_id' => 'client-abc', 'scope' => str_repeat( 'mcp:abilities:rank_math ', 60 ), 'granted_at' => '2026-11-30 09:05:00' ) );
-		$wpdb->insert( $wpdb->prefix . 'easy_mcp_ai_oauth_access_tokens', array( 'token_hash' => 'HASH-OF-ACCESS', 'refresh_hash' => 'HASH-OF-REFRESH', 'client_id' => 'client-abc', 'wp_user_id' => 7, 'resource' => 'https://example.org/wp-json/easy-mcp-ai/v1/mcp', 'scope' => 'mcp:read', 'expires_at' => '2026-11-30 10:05:00', 'created_at' => '2026-11-30 09:05:00' ) );
+		$wpdb->insert( $wpdb->prefix . 'easy_mcp_ai_oauth_access_tokens', array( 'token_hash' => 'HASH-OF-ACCESS', 'refresh_hash' => 'HASH-OF-REFRESH', 'client_id' => 'client-abc', 'wp_user_id' => 7, 'resource' => 'https://RESOURCE-USER:RESOURCE-PASS@example.org:8443/wp-json/easy-mcp-ai/v1/mcp?session=RESOURCE-QUERY#RESOURCE-FRAGMENT', 'scope' => 'mcp:read', 'expires_at' => '2026-11-30 10:05:00', 'created_at' => '2026-11-30 09:05:00' ) );
 
 		$data        = $this->product();
 		$connections = $data['records']['connections'];
 
 		$this->assertSame( 1, $connections['api_access']['total'] );
 		$this->assertSame(
-			array( 'id' => '1', 'name' => 'Claude temporary connection', 'user_id' => '7', 'is_active' => '1', 'unattended' => '0', 'created_at' => '2026-11-30 10:00:00', 'bound_to_site_address' => '1' ),
+			array( 'id' => '1', 'user_id' => '7', 'is_active' => '1', 'unattended' => '0', 'created_at' => '2026-11-30 10:00:00', 'bound_to_site_address' => '1' ),
 			$connections['api_access']['rows'][0]
 		);
 		$client = $connections['clients']['rows'][0];
 		$this->assertSame( 'none', $client['sign_in_method'] );
 		$this->assertSame( '1', $client['confidential'] );
-		$this->assertSame( array( 'claude.ai' ), $client['redirect_hosts'] );
+		$this->assertSame( array( 'claude.ai', '198.51.100.x', '2001:db8:85a3::/48' ), $client['redirect_hosts'] );
 		$this->assertSame( 'claude.ai', $client['metadata_host'] );
 		$this->assertSame( 'client-abc', $connections['grants']['rows'][0]['client_id'] );
 		$this->assertStringContainsString( '[trimmed, 1440 chars]', $connections['grants']['rows'][0]['scope'] );
-		$this->assertSame( 'https://example.org/wp-json/easy-mcp-ai/v1/mcp', $connections['access']['rows'][0]['resource'] );
+		$this->assertSame( 'https://example.org:8443/wp-json/easy-mcp-ai/v1/mcp', $connections['access']['rows'][0]['resource'] );
 
 		$json = wp_json_encode( $data );
-		foreach ( array( 'HASH-OF', 'wpmcp_PREFIX', 'PRIVATE-STATE', '203.0.113.99', '[redacted]' ) as $leak ) {
+		foreach ( array( 'HASH-OF', 'wpmcp_PREFIX', 'NAME-OF-JANE', 'PRIVATE-STATE', 'RESOURCE-', '203.0.113.99', '198.51.100.77', '370:7334', '[redacted]' ) as $leak ) {
 			$this->assertStringNotContainsString( $leak, $json );
 		}
 	}
@@ -244,14 +244,34 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 		$this->assertSame( 'c' . ( TI_Parrot_Easy_MCP::MAX_CONNECTION_ROWS + 3 ), $grants['rows'][0]['client_id'] );
 	}
 
+	public function test_redirect_hosts_are_distinct_and_capped() {
+		$urls = array( 'https://first.example/a', 'https://first.example/b' );
+		for ( $i = 0; $i < TI_Parrot_Easy_MCP::MAX_REDIRECT_HOSTS + 2; $i++ ) {
+			$urls[] = 'https://host' . $i . '.example/callback';
+		}
+
+		$hosts = TI_Parrot_Easy_MCP::hosts( wp_json_encode( $urls ) );
+
+		$this->assertCount( TI_Parrot_Easy_MCP::MAX_REDIRECT_HOSTS, $hosts );
+		$this->assertSame( array( 'first.example', 'host0.example' ), array_slice( $hosts, 0, 2 ) );
+	}
+
+	public function test_endpoint_keeps_the_rest_route_of_a_plain_permalink_site() {
+		$this->assertSame( 'https://example.org/?rest_route=/easy-mcp-ai/v1/mcp', TI_Parrot_Easy_MCP::endpoint( 'https://example.org/?rest_route=/easy-mcp-ai/v1/mcp&other=DROPPED' ) );
+		$this->assertSame( '', TI_Parrot_Easy_MCP::endpoint( 'not a url' ) );
+	}
+
 	public function test_activity_lists_sign_in_failures_without_tool_arguments_or_full_addresses() {
+		global $wpdb;
 		update_option( 'easy_mcp_ai_db_version', '2.5.2' );
 		$this->create_audit_table();
+		$this->create_table( 'oauth_clients', 'client_id varchar(64) NOT NULL' );
+		$wpdb->insert( $wpdb->prefix . 'easy_mcp_ai_oauth_clients', array( 'client_id' => 'client-abc' ) );
 		$this->log( array( 'tool_name' => 'wp_update_post', 'arguments' => wp_json_encode( array( 'content' => 'PRIVATE-POST-BODY', 'reason' => 'TOOL-ARGUMENT' ) ), 'ip_address' => '160.79.106.160', 'auth_source' => 'oauth', 'wp_user_id' => 7, 'oauth_client_id' => 'client-abc', 'duration_ms' => 42, 'token_id' => 3 ) );
 		$this->log(
 			array(
 				'tool_name'       => '_oauth_token',
-				'arguments'       => wp_json_encode( array( 'stage' => 'token', 'grant_type' => 'authorization_code', 'error' => 'invalid_client', 'reason' => 'This client is registered as a public client.', 'client_id' => 'client-abc', 'wp_user_id' => 7, 'unlisted' => 'UNLISTED-DETAIL' ) ),
+				'arguments'       => wp_json_encode( array( 'stage' => 'token', 'grant_type' => 'authorization_code', 'error' => 'invalid_client', 'reason' => 'This client is registered as a public client.', 'client_id' => 'https://claude.ai/DETAILS-CLIENT-URL', 'redirect_host' => '198.51.100.77', 'wp_user_id' => 7, 'unlisted' => 'UNLISTED-DETAIL' ) ),
 				'result_status'   => 'auth_failure',
 				'ip_address'      => '2001:db8:85a3::8a2e:370:7334',
 				'auth_source'     => 'oauth',
@@ -278,8 +298,9 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 		$this->assertSame( 'oauth', $sign_in['source'] );
 		$this->assertSame( 'client-abc', $sign_in['client_id'] );
 		$this->assertSame( '2001:db8:85a3::/48', $sign_in['network'] );
+		$this->assertArrayNotHasKey( 'client_registered', $sign_in );
 		$this->assertSame(
-			array( 'stage' => 'token', 'grant_type' => 'authorization_code', 'error' => 'invalid_client', 'reason' => 'This client is registered as a public client.', 'client_id' => 'client-abc' ),
+			array( 'stage' => 'token', 'grant_type' => 'authorization_code', 'error' => 'invalid_client', 'reason' => 'This client is registered as a public client.', 'redirect_host' => '198.51.100.x' ),
 			$sign_in['sign_in_details']
 		);
 
@@ -294,9 +315,69 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 		$this->assertSame( 1, preg_match( '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $activity['now'] ) );
 
 		$json = wp_json_encode( $data );
-		foreach ( array( 'PRIVATE-POST-BODY', 'TOOL-ARGUMENT', 'PRIVATE-QUERY', 'UNLISTED-DETAIL', '160.79.106.160', '370:7334', '[redacted]' ) as $leak ) {
+		foreach ( array( 'PRIVATE-POST-BODY', 'TOOL-ARGUMENT', 'PRIVATE-QUERY', 'UNLISTED-DETAIL', 'DETAILS-CLIENT-URL', '160.79.106.160', '198.51.100.77', '370:7334', '[redacted]' ) as $leak ) {
 			$this->assertStringNotContainsString( $leak, $json );
 		}
+	}
+
+	public function test_activity_withholds_a_client_id_that_is_not_registered_here() {
+		global $wpdb;
+		update_option( 'easy_mcp_ai_db_version', '2.5.2' );
+		$this->create_audit_table();
+		$this->create_table( 'oauth_clients', 'client_id varchar(64) NOT NULL' );
+		$wpdb->insert( $wpdb->prefix . 'easy_mcp_ai_oauth_clients', array( 'client_id' => 'client-known' ) );
+		// the token endpoint records the client id as the request sent it
+		$this->log( array( 'tool_name' => '_oauth_token', 'arguments' => wp_json_encode( array( 'stage' => 'token', 'error' => 'invalid_client', 'client_id' => 'SENT-AS-CLIENT-ID' ) ), 'result_status' => 'auth_failure', 'oauth_client_id' => 'SENT-AS-CLIENT-ID' ) );
+		// a refresh event names its client in the details only
+		$this->log( array( 'tool_name' => '_oauth_refresh', 'arguments' => wp_json_encode( array( 'event' => 'reuse_revoked', 'chain_id' => 4, 'client_id' => 'client-known' ) ), 'result_status' => 'reuse_revoked' ) );
+
+		$data     = $this->product();
+		$failures = $data['records']['activity']['failures'];
+
+		$this->assertSame( 'client-known', $failures[0]['client_id'] );
+		$this->assertArrayNotHasKey( 'client_registered', $failures[0] );
+		$this->assertSame( array( 'event' => 'reuse_revoked' ), $failures[0]['sign_in_details'] );
+		$this->assertArrayNotHasKey( 'client_id', $failures[1] );
+		$this->assertFalse( $failures[1]['client_registered'] );
+		$this->assertStringNotContainsString( 'SENT-AS-CLIENT-ID', wp_json_encode( $data ) );
+	}
+
+	public function test_activity_reads_no_arguments_of_a_refused_call_to_a_made_up_tool() {
+		update_option( 'easy_mcp_ai_db_version', '2.5.2' );
+		$this->create_audit_table();
+		// an unknown tool name is logged as the client sent it, with its arguments
+		$this->log( array( 'tool_name' => '_made_up_tool', 'arguments' => wp_json_encode( array( 'reason' => 'CLIENT-SENT-REASON', 'detail' => 'CLIENT-SENT-DETAIL' ) ), 'result_status' => 'refused', 'token_id' => 3 ) );
+
+		$data = $this->product();
+
+		$this->assertSame( '_made_up_tool', $data['records']['activity']['failures'][0]['event'] );
+		$this->assertArrayNotHasKey( 'sign_in_details', $data['records']['activity']['failures'][0] );
+		$this->assertStringNotContainsString( 'CLIENT-SENT', wp_json_encode( $data ) );
+	}
+
+	public function test_a_provider_under_the_same_slug_adds_its_data_to_the_records() {
+		update_option( 'easy_mcp_ai_db_version', '2.5.2' );
+		add_filter( 'pirate_parrot_register_diagnostics', array( 'Test_Easy_Mcp', 'register_easy_mcp_provider' ) );
+
+		$data = $this->product();
+
+		$this->assertSame( array( 'from_provider' => true ), $data['data'] );
+		$this->assertArrayHasKey( 'activity', $data['records'] );
+		$manifest = $this->request( '/manifest' )->get_data();
+		$this->assertSame( array( 'easy-mcp-ai' ), array_values( array_intersect( wp_list_pluck( $manifest['sections'], 'slug' ), array( 'easy-mcp-ai' ) ) ) );
+	}
+
+	public static function register_easy_mcp_provider( $providers ) {
+		$providers['easy-mcp-ai'] = array(
+			'label'    => 'Easy MCP AI',
+			'callback' => array( 'Test_Easy_Mcp', 'provide' ),
+		);
+
+		return $providers;
+	}
+
+	public static function provide() {
+		return array( 'from_provider' => true );
 	}
 
 	public function test_activity_searches_failures_in_the_newest_rows_only() {
@@ -359,7 +440,7 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 				'php_sapi'             => php_sapi_name(),
 				'openssl'              => OPENSSL_VERSION_TEXT,
 				'bearer_header_via'    => 'REDIRECT_HTTP_AUTHORIZATION',
-				'basic_login_injected' => false,
+				'basic_login_present'  => false,
 				'proxy_headers'        => array( 'HTTP_CF_RAY' ),
 			),
 			$data['server']
@@ -367,7 +448,7 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'PRIVATE-RAY-ID', wp_json_encode( $data ) );
 	}
 
-	public function test_site_section_tells_a_dropped_bearer_header_and_injected_basic_login() {
+	public function test_site_section_tells_a_missing_bearer_header_and_a_basic_login_in_php() {
 		unset( $_SERVER['HTTP_AUTHORIZATION'], $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] );
 		$_SERVER['PHP_AUTH_USER'] = '';
 		$_SERVER['PHP_AUTH_PW']   = '';
@@ -375,21 +456,15 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 		$data = $this->request( '/site', array( 'X-Parrot-Token' => $this->agent_token ) )->get_data();
 
 		$this->assertSame( 'none', $data['server']['bearer_header_via'] );
-		$this->assertTrue( $data['server']['basic_login_injected'] );
+		$this->assertTrue( $data['server']['basic_login_present'] );
 	}
 
-	public function test_site_section_does_not_call_a_basic_login_the_caller_sent_injected() {
-		$_SERVER['PHP_AUTH_USER'] = 'tester';
-		$_SERVER['PHP_AUTH_PW']   = 'pw';
+	public function test_site_section_does_not_take_a_basic_header_for_a_bearer_one() {
+		$_SERVER['HTTP_AUTHORIZATION'] = 'Basic dGVzdGVyOnB3';
+		unset( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] );
 
-		$data = $this->request(
-			'/site',
-			array(
-				'Authorization'  => 'Basic dGVzdGVyOnB3',
-				'X-Parrot-Token' => $this->agent_token,
-			)
-		)->get_data();
+		$data = $this->request( '/site', array( 'X-Parrot-Token' => $this->agent_token ) )->get_data();
 
-		$this->assertFalse( $data['server']['basic_login_injected'] );
+		$this->assertSame( 'none', $data['server']['bearer_header_via'] );
 	}
 }
