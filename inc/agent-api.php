@@ -5,8 +5,9 @@
  * Every route requires the agent token minted alongside the parrot
  * account and shares its 5-day lifetime. Responses are sectioned so the
  * agent fetches only what it needs: /manifest for discovery, /site for
- * environment data, /products/{slug} for provider-registered product
- * details and /logs for the parrot log buffer.
+ * environment data, /products/{slug} for product settings, stored product
+ * records and provider-registered details, and /logs for the parrot log
+ * buffer.
  *
  * This file must stay parse-compatible with legacy PHP (array() syntax,
  * no closures, no type hints) — it loads on unknown customer stacks and
@@ -214,7 +215,50 @@ class TI_Parrot_Agent_API {
 					'parent'  => $parent ? $parent->get( 'Name' ) : '',
 				),
 				'active_plugins'      => $active_plugins,
+				'server'              => $this->get_server_facts( $request ),
 			)
+		);
+	}
+
+	/**
+	 * How this request reached PHP. The agent's request is a real Bearer
+	 * request from outside the site, so what arrived here is what the
+	 * request of an external API client looks like on this server.
+	 *
+	 * @param WP_REST_Request $request The agent's request.
+	 *
+	 * @return array{software: string, php_sapi: string, openssl: string, bearer_header_via: string, basic_login_injected: bool, proxy_headers: list<string>}
+	 */
+	function get_server_facts( $request ) {
+		// 'none' means the server dropped the Authorization header before
+		// PHP: this request then authenticated through X-Parrot-Token
+		$bearer_via = 'none';
+		foreach ( array( 'HTTP_AUTHORIZATION', 'REDIRECT_HTTP_AUTHORIZATION' ) as $name ) {
+			if ( ! empty( $_SERVER[ $name ] ) ) {
+				$bearer_via = $name;
+				break;
+			}
+		}
+
+		// names only: the values are visitor and edge addresses
+		$proxy_headers = array();
+		foreach ( array( 'HTTP_CF_RAY', 'HTTP_CF_CONNECTING_IP', 'HTTP_CDN_LOOP', 'HTTP_TRUE_CLIENT_IP', 'HTTP_FASTLY_CLIENT_IP', 'HTTP_X_SUCURI_CLIENTIP', 'HTTP_X_AMZ_CF_ID', 'HTTP_X_VARNISH', 'HTTP_VIA', 'HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR', 'HTTP_X_FORWARDED_PROTO' ) as $name ) {
+			if ( isset( $_SERVER[ $name ] ) ) {
+				$proxy_headers[] = $name;
+			}
+		}
+
+		$sent_basic = 0 === stripos( ltrim( (string) $request->get_header( 'authorization' ) ), 'basic ' );
+
+		return array(
+			'software'             => isset( $_SERVER['SERVER_SOFTWARE'] ) ? substr( sanitize_text_field( wp_unslash( $_SERVER['SERVER_SOFTWARE'] ) ), 0, 100 ) : '',
+			'php_sapi'             => php_sapi_name(),
+			'openssl'              => defined( 'OPENSSL_VERSION_TEXT' ) ? OPENSSL_VERSION_TEXT : '',
+			'bearer_header_via'    => $bearer_via,
+			// the agent never sends Basic credentials, so a username or
+			// password PHP sees here was attached by the server
+			'basic_login_injected' => ! $sent_basic && ( isset( $_SERVER['PHP_AUTH_USER'] ) || isset( $_SERVER['PHP_AUTH_PW'] ) ),
+			'proxy_headers'        => $proxy_headers,
 		);
 	}
 
@@ -245,13 +289,16 @@ class TI_Parrot_Agent_API {
 
 	/**
 	 * Every product section available on this site: the slugs whose
-	 * settings the plugin can read itself, plus filter-registered
-	 * providers. Both answer under /products/{slug}.
+	 * settings or stored records the plugin can read itself, plus
+	 * filter-registered providers. All answer under /products/{slug}.
 	 *
 	 * @return array Slug => label.
 	 */
 	function get_product_sections() {
 		$sections = TI_Parrot_Product_Settings::available();
+		if ( TI_Parrot_Easy_MCP::is_installed() ) {
+			$sections[ TI_Parrot_Easy_MCP::SLUG ] = TI_Parrot_Easy_MCP::LABEL;
+		}
 		foreach ( $this->get_providers() as $slug => $provider ) {
 			$sections[ $slug ] = $provider['label'];
 		}
@@ -277,8 +324,9 @@ class TI_Parrot_Agent_API {
 		$slug      = sanitize_key( $request['slug'] );
 		$providers = $this->get_providers();
 		$settings  = TI_Parrot_Product_Settings::collect( $slug );
+		$easy_mcp  = TI_Parrot_Easy_MCP::SLUG === $slug && TI_Parrot_Easy_MCP::is_installed();
 
-		if ( null === $settings && ! isset( $providers[ $slug ] ) ) {
+		if ( null === $settings && ! isset( $providers[ $slug ] ) && ! $easy_mcp ) {
 			return new WP_Error( 'pp_unknown_section', __( 'No diagnostics available under this slug.', 'pirate-parrot' ), array( 'status' => 404 ) );
 		}
 
@@ -288,6 +336,12 @@ class TI_Parrot_Agent_API {
 			// read from wp_options with core functions only; allowlisted
 			// per product, credentials and blobs excluded at the source
 			$response['settings'] = $settings;
+		}
+
+		if ( $easy_mcp ) {
+			// its settings and its stored records (last diagnostics run,
+			// connections, activity log), read without any product code
+			$response += TI_Parrot_Easy_MCP::collect();
 		}
 
 		if ( isset( $providers[ $slug ] ) ) {
