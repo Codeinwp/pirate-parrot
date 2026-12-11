@@ -10,8 +10,8 @@
  * version and a fatal in the product cannot break diagnostics.
  *
  * Nothing secret is read: every query names its columns from an allowlist,
- * and the hash, prefix, credential-name and tool-argument columns are in
- * none of them. The only arguments read are those of the product's own
+ * and the credential-hash, prefix, credential-name and tool-argument columns
+ * are in none of them. The only arguments read are those of the product's own
  * sign-in events, and they pass a key allowlist here as well.
  *
  * Output names avoid "token", "key", "auth" and "secret": the API's
@@ -217,8 +217,8 @@ class TI_Parrot_Easy_MCP {
 
 	/**
 	 * Who can connect: API credentials, registered sign-in clients, the
-	 * grants users gave them and the access those grants issued. Hashes, the
-	 * credential prefix and the credential name (the product withholds names
+	 * grants users gave them and the access those grants issued. Credential
+	 * hashes, the credential prefix and the credential name (the product withholds names
 	 * from what an owner copies to support) are never selected.
 	 *
 	 * @return array<string, array{total: int, rows: list<array<string, mixed>>}>
@@ -290,8 +290,8 @@ class TI_Parrot_Easy_MCP {
 	/**
 	 * The newest activity-log rows, failures first. A refused or failed
 	 * sign-in is written here by the product. A missing row proves nothing:
-	 * the product writes none while its log is off or for a request its rate
-	 * limit refused. The product writes created_at in UTC.
+	 * the product writes none while its log is off, and not one for every
+	 * request its rate limits refuse. The product writes created_at in UTC.
 	 *
 	 * @return array{now: string, last_24h: list<array{status: string, total: int}>, failures: list<array<string, mixed>>, recent: list<array<string, mixed>>}
 	 */
@@ -300,8 +300,9 @@ class TI_Parrot_Easy_MCP {
 		$table   = $wpdb->prefix . self::TABLE_PREFIX . 'audit_log';
 		$columns = array( 'id', 'created_at', 'tool_name', 'result_status', 'auth_source', 'oauth_client_id', 'wp_user_id', 'token_id', 'duration_ms', 'error_message', 'ip_address' );
 		// tool arguments carry site content; only the arguments of the
-		// product's own sign-in events are read
-		$computed = array( 'arguments' => "IF( tool_name IN ( '" . implode( "', '", self::sign_in_events() ) . "' ), arguments, NULL ) AS sign_in_details" );
+		// product's own sign-in events are read. Compared as bytes: the
+		// column's collation would also match a client's "_OAuth_Token"
+		$computed = array( 'arguments' => "IF( CAST( tool_name AS BINARY ) IN ( '" . implode( "', '", self::sign_in_events() ) . "' ), arguments, NULL ) AS sign_in_details" );
 
 		$previous = $wpdb->suppress_errors( true );
 		$newest   = (int) $wpdb->get_var( 'SELECT MAX(id) FROM `' . $table . '`' );
@@ -361,16 +362,11 @@ class TI_Parrot_Easy_MCP {
 	 */
 	public static function activity_row( $row ) {
 		$details = isset( $row['sign_in_details'] ) ? json_decode( (string) $row['sign_in_details'], true ) : null;
-		$details = is_array( $details ) ? $details : array();
 
-		// a refresh event names its client in the details only
-		if ( empty( $row['oauth_client_id'] ) && isset( $details['client_id'] ) && is_string( $details['client_id'] ) ) {
-			$row['oauth_client_id'] = $details['client_id'];
-		}
+		$row['sign_in_details'] = self::sign_in_details( is_array( $details ) ? $details : array() );
 		if ( isset( $row['ip_address'] ) ) {
 			$row['network'] = self::network( $row['ip_address'] );
 		}
-		$row['sign_in_details'] = self::sign_in_details( $details );
 		unset( $row['ip_address'] );
 
 		return $row;
@@ -391,7 +387,11 @@ class TI_Parrot_Easy_MCP {
 			}
 		}
 		if ( isset( $picked['redirect_host'] ) ) {
-			$picked['redirect_host'] = self::host_name( $picked['redirect_host'] );
+			// written as scheme and host: "https://claude.ai"
+			$parts                   = explode( '://', $picked['redirect_host'], 2 );
+			$last                    = count( $parts ) - 1;
+			$parts[ $last ]          = self::host_name( $parts[ $last ] );
+			$picked['redirect_host'] = implode( '://', $parts );
 		}
 
 		return $picked;
@@ -400,42 +400,50 @@ class TI_Parrot_Easy_MCP {
 	/**
 	 * @param list<array<string, mixed>> $rows Activity rows.
 	 *
-	 * @return list<string> The client ids in them that are registered on this site.
+	 * @return list<string>|null The client ids in them that are registered on this site; null when the client table cannot be read.
 	 */
 	public static function registered_clients( $rows ) {
 		global $wpdb;
 		$ids = array();
 		foreach ( $rows as $row ) {
-			if ( ! empty( $row['oauth_client_id'] ) ) {
+			if ( isset( $row['oauth_client_id'] ) && '' !== (string) $row['oauth_client_id'] ) {
 				$ids[ $row['oauth_client_id'] ] = true;
 			}
 		}
 		if ( empty( $ids ) ) {
 			return array();
 		}
-		$found = self::rows(
-			'oauth_clients',
-			array( 'client_id' ),
-			array(),
-			$wpdb->prepare( ' WHERE client_id IN (' . implode( ', ', array_fill( 0, count( $ids ), '%s' ) ) . ')', array_map( 'strval', array_keys( $ids ) ) )
+		$previous = $wpdb->suppress_errors( true );
+		$found    = $wpdb->get_col(
+			$wpdb->prepare(
+				'SELECT client_id FROM `' . $wpdb->prefix . self::TABLE_PREFIX . 'oauth_clients` WHERE client_id IN (' . implode( ', ', array_fill( 0, count( $ids ), '%s' ) ) . ')',
+				array_map( 'strval', array_keys( $ids ) )
+			)
 		);
+		$failed   = '' !== $wpdb->last_error;
+		$wpdb->suppress_errors( $previous );
 
-		return wp_list_pluck( $found, 'client_id' );
+		return $failed ? null : $found;
 	}
 
 	/**
 	 * A failed sign-in records the client id as the request sent it, which
-	 * is any text. Only an id registered here is emitted; the rest become
+	 * is any text. Only an id registered here is emitted; any other becomes
 	 * the fact that matters: the client is not known to this site.
 	 *
 	 * @param list<array<string, mixed>> $rows       Activity rows.
-	 * @param list<string>               $registered Client ids registered on this site.
+	 * @param list<string>|null          $registered Client ids registered on this site; null when unknown.
 	 *
 	 * @return list<array<string, mixed>>
 	 */
 	public static function name_registered_clients_only( $rows, $registered ) {
 		foreach ( $rows as $index => $row ) {
-			if ( ! empty( $row['oauth_client_id'] ) && ! in_array( (string) $row['oauth_client_id'], $registered, true ) ) {
+			if ( ! isset( $row['oauth_client_id'] ) || '' === (string) $row['oauth_client_id'] ) {
+				continue;
+			}
+			if ( null === $registered ) {
+				$rows[ $index ]['oauth_client_id'] = null;
+			} elseif ( ! in_array( (string) $row['oauth_client_id'], $registered, true ) ) {
 				$rows[ $index ]['oauth_client_id']   = null;
 				$rows[ $index ]['client_registered'] = false;
 			}
@@ -617,7 +625,7 @@ class TI_Parrot_Easy_MCP {
 	 * @return string The host; a literal address is cut to its network.
 	 */
 	public static function host_name( $host ) {
-		$address = trim( $host, '[]' );
+		$address = trim( $host, '[].' );
 
 		return filter_var( $address, FILTER_VALIDATE_IP ) ? self::network( $address ) : $host;
 	}
@@ -625,7 +633,8 @@ class TI_Parrot_Easy_MCP {
 	/**
 	 * Where a URL points, without what a client can hide in it: the login
 	 * part and the query are dropped. The REST route of a plain-permalink
-	 * site lives in the query, so that one parameter is kept.
+	 * site lives in the query, so that one parameter is kept, and the path
+	 * beside it, which the product ignores, is not.
 	 *
 	 * @param mixed $url URL.
 	 *
@@ -636,17 +645,17 @@ class TI_Parrot_Easy_MCP {
 		if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
 			return '';
 		}
+		$host      = self::host_name( $parts['host'] );
 		$endpoint  = isset( $parts['scheme'] ) ? $parts['scheme'] . '://' : '';
-		$endpoint .= self::host_name( $parts['host'] );
+		$endpoint .= false === strpos( $host, ':' ) ? $host : '[' . $host . ']';
 		$endpoint .= isset( $parts['port'] ) ? ':' . $parts['port'] : '';
-		$endpoint .= isset( $parts['path'] ) ? $parts['path'] : '';
 
 		$query = array();
 		parse_str( isset( $parts['query'] ) ? $parts['query'] : '', $query );
 		if ( isset( $query['rest_route'] ) && is_string( $query['rest_route'] ) ) {
-			$endpoint .= '?rest_route=' . $query['rest_route'];
+			return $endpoint . '/?rest_route=' . $query['rest_route'];
 		}
 
-		return $endpoint;
+		return $endpoint . ( isset( $parts['path'] ) ? $parts['path'] : '' );
 	}
 }

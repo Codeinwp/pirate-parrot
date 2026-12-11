@@ -22,6 +22,8 @@ class TI_Parrot_Agent_API {
 
 	const SCHEMA_VERSION = '1.1';
 
+	const BEARER_PATTERN = '/^Bearer\s+(\S+)$/i';
+
 	// hard cap for a single section payload, in bytes
 	const MAX_SECTION_BYTES = 262144;
 
@@ -88,7 +90,7 @@ class TI_Parrot_Agent_API {
 
 	function get_request_token( $request ) {
 		$header = $request->get_header( 'authorization' );
-		if ( $header && preg_match( '/^Bearer\s+(\S+)$/i', trim( $header ), $matches ) ) {
+		if ( $header && preg_match( self::BEARER_PATTERN, trim( $header ), $matches ) ) {
 			return $matches[1];
 		}
 		// fallback for servers that strip the Authorization header
@@ -234,7 +236,7 @@ class TI_Parrot_Agent_API {
 		// that sent one means the server dropped it before PHP
 		$bearer_via = 'none';
 		foreach ( array( 'HTTP_AUTHORIZATION', 'REDIRECT_HTTP_AUTHORIZATION' ) as $name ) {
-			if ( isset( $_SERVER[ $name ] ) && 0 === stripos( ltrim( (string) $_SERVER[ $name ] ), 'bearer ' ) ) {
+			if ( isset( $_SERVER[ $name ] ) && preg_match( self::BEARER_PATTERN, trim( (string) $_SERVER[ $name ] ) ) ) {
 				$bearer_via = $name;
 				break;
 			}
