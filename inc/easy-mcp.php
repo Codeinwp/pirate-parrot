@@ -9,7 +9,7 @@
  * class, constant or function is touched, so it works on every installed
  * version and a fatal in the product cannot break diagnostics.
  *
- * Nothing secret is read: every query names its columns from an allowlist,
+ * Nothing secret is emitted: every query names its columns from an allowlist,
  * and the credential-hash, prefix, credential-name and tool-argument columns
  * are in none of them. The only arguments read are those of the product's own
  * sign-in events, and they pass a key allowlist here as well.
@@ -262,9 +262,12 @@ class TI_Parrot_Easy_MCP {
 			$clients[ $index ] = $client;
 		}
 		foreach ( $access as $index => $row ) {
+			// the stored URL is the client's own text; its host says which
+			// site the access was issued for
 			if ( isset( $row['resource'] ) ) {
-				$access[ $index ]['resource'] = self::endpoint( $row['resource'] );
+				$access[ $index ]['resource_host'] = self::host( $row['resource'] );
 			}
+			unset( $access[ $index ]['resource'] );
 		}
 
 		return array(
@@ -362,8 +365,13 @@ class TI_Parrot_Easy_MCP {
 	 */
 	public static function activity_row( $row ) {
 		$details = isset( $row['sign_in_details'] ) ? json_decode( (string) $row['sign_in_details'], true ) : null;
+		$details = is_array( $details ) ? $details : array();
 
-		$row['sign_in_details'] = self::sign_in_details( is_array( $details ) ? $details : array() );
+		// rows written before the client column existed name it here only
+		if ( ! isset( $row['oauth_client_id'] ) && isset( $details['client_id'] ) && is_string( $details['client_id'] ) ) {
+			$row['oauth_client_id'] = $details['client_id'];
+		}
+		$row['sign_in_details'] = self::sign_in_details( $details );
 		if ( isset( $row['ip_address'] ) ) {
 			$row['network'] = self::network( $row['ip_address'] );
 		}
@@ -391,10 +399,10 @@ class TI_Parrot_Easy_MCP {
 			$parts                   = explode( '://', $picked['redirect_host'], 2 );
 			$last                    = count( $parts ) - 1;
 			$parts[ $last ]          = self::host_name( $parts[ $last ] );
-			$picked['redirect_host'] = implode( '://', $parts );
+			$picked['redirect_host'] = '' === $parts[ $last ] ? '' : implode( '://', $parts );
 		}
 
-		return $picked;
+		return self::non_empty( $picked );
 	}
 
 	/**
@@ -428,8 +436,9 @@ class TI_Parrot_Easy_MCP {
 
 	/**
 	 * A failed sign-in records the client id as the request sent it, which
-	 * is any text. Only an id registered here is emitted; any other becomes
-	 * the fact that matters: the client is not known to this site.
+	 * is any text. Only an id registered here is emitted. Any other is
+	 * withheld and, when the client table could be read, reported as the
+	 * fact that matters: the client is not known to this site.
 	 *
 	 * @param list<array<string, mixed>> $rows       Activity rows.
 	 * @param list<string>|null          $registered Client ids registered on this site; null when unknown.
@@ -622,40 +631,14 @@ class TI_Parrot_Easy_MCP {
 	/**
 	 * @param string $host Host of a URL.
 	 *
-	 * @return string The host; a literal address is cut to its network.
+	 * @return string The host; a literal address is cut to its network, and '' for anything that is neither an address nor a plain name (a scoped address, say).
 	 */
 	public static function host_name( $host ) {
 		$address = trim( $host, '[].' );
-
-		return filter_var( $address, FILTER_VALIDATE_IP ) ? self::network( $address ) : $host;
-	}
-
-	/**
-	 * Where a URL points, without what a client can hide in it: the login
-	 * part and the query are dropped. The REST route of a plain-permalink
-	 * site lives in the query, so that one parameter is kept, and the path
-	 * beside it, which the product ignores, is not.
-	 *
-	 * @param mixed $url URL.
-	 *
-	 * @return string "https://example.org/wp-json/…", or '' when it has no host.
-	 */
-	public static function endpoint( $url ) {
-		$parts = is_string( $url ) ? parse_url( $url ) : false;
-		if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
-			return '';
-		}
-		$host      = self::host_name( $parts['host'] );
-		$endpoint  = isset( $parts['scheme'] ) ? $parts['scheme'] . '://' : '';
-		$endpoint .= false === strpos( $host, ':' ) ? $host : '[' . $host . ']';
-		$endpoint .= isset( $parts['port'] ) ? ':' . $parts['port'] : '';
-
-		$query = array();
-		parse_str( isset( $parts['query'] ) ? $parts['query'] : '', $query );
-		if ( isset( $query['rest_route'] ) && is_string( $query['rest_route'] ) ) {
-			return $endpoint . '/?rest_route=' . $query['rest_route'];
+		if ( filter_var( $address, FILTER_VALIDATE_IP ) ) {
+			return self::network( $address );
 		}
 
-		return $endpoint . ( isset( $parts['path'] ) ? $parts['path'] : '' );
+		return preg_match( '/^[a-z0-9._-]+$/i', $host ) ? $host : '';
 	}
 }

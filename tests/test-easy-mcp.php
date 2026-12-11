@@ -219,7 +219,8 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 		$this->assertSame( 'claude.ai', $client['metadata_host'] );
 		$this->assertSame( 'client-abc', $connections['grants']['rows'][0]['client_id'] );
 		$this->assertStringContainsString( '[trimmed, 1440 chars]', $connections['grants']['rows'][0]['scope'] );
-		$this->assertSame( 'https://example.org:8443/wp-json/easy-mcp-ai/v1/mcp', $connections['access']['rows'][0]['resource'] );
+		$this->assertSame( 'example.org', $connections['access']['rows'][0]['resource_host'] );
+		$this->assertArrayNotHasKey( 'resource', $connections['access']['rows'][0] );
 
 		$json = wp_json_encode( $data );
 		foreach ( array( 'HASH-OF', 'wpmcp_PREFIX', 'NAME-OF-JANE', 'PRIVATE-STATE', 'RESOURCE-', '203.0.113.99', '198.51.100.77', '370:7334', '[redacted]' ) as $leak ) {
@@ -258,14 +259,10 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 		$this->assertSame( array( 'first.example', 'host0.example' ), array_slice( $hosts, 0, 2 ) );
 	}
 
-	public function test_endpoint_keeps_the_rest_route_of_a_plain_permalink_site_and_not_the_path_beside_it() {
-		$this->assertSame( 'https://example.org/?rest_route=/easy-mcp-ai/v1/mcp', TI_Parrot_Easy_MCP::endpoint( 'https://example.org/IGNORED-PATH/?rest_route=/easy-mcp-ai/v1/mcp&other=DROPPED' ) );
-		$this->assertSame( '', TI_Parrot_Easy_MCP::endpoint( 'not a url' ) );
-	}
-
-	public function test_endpoint_keeps_port_and_path_after_a_literal_address() {
-		$this->assertSame( 'https://[2001:db8:0::/48]:8443/wp-json/easy-mcp-ai/v1/mcp', TI_Parrot_Easy_MCP::endpoint( 'https://[2001:db8::1]:8443/wp-json/easy-mcp-ai/v1/mcp' ) );
-		$this->assertSame( 'http://192.0.2.x:8080/mcp', TI_Parrot_Easy_MCP::endpoint( 'http://192.0.2.1:8080/mcp' ) );
+	public function test_a_host_that_is_neither_an_address_nor_a_plain_name_is_withheld() {
+		$this->assertSame( '', TI_Parrot_Easy_MCP::host_name( '[fe80::1234%25en0]' ) );
+		$this->assertSame( 'claude.ai', TI_Parrot_Easy_MCP::host_name( 'claude.ai' ) );
+		$this->assertSame( array(), TI_Parrot_Easy_MCP::sign_in_details( array( 'redirect_host' => 'https://[fe80::1234%25en0]' ) ) );
 	}
 
 	public function test_activity_lists_sign_in_failures_without_tool_arguments_or_full_addresses() {
@@ -337,14 +334,18 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 		$this->log( array( 'tool_name' => '_oauth_token', 'arguments' => wp_json_encode( array( 'stage' => 'token', 'error' => 'invalid_client', 'client_id' => 'SENT-AS-CLIENT-ID' ) ), 'result_status' => 'auth_failure', 'oauth_client_id' => 'SENT-AS-CLIENT-ID' ) );
 		$this->log( array( 'tool_name' => '_oauth_token', 'arguments' => wp_json_encode( array( 'stage' => 'token', 'error' => 'invalid_client', 'client_id' => '0' ) ), 'result_status' => 'auth_failure', 'oauth_client_id' => '0' ) );
 		$this->log( array( 'tool_name' => '_oauth_refresh', 'arguments' => wp_json_encode( array( 'event' => 'reuse_revoked', 'chain_id' => 4, 'client_id' => 'client-known' ) ), 'result_status' => 'reuse_revoked', 'oauth_client_id' => 'client-known' ) );
+		// a row from before the client column was filled
+		$this->log( array( 'tool_name' => '_oauth_refresh', 'arguments' => wp_json_encode( array( 'event' => 'race_refused', 'client_id' => 'client-known' ) ), 'result_status' => 'race_refused' ) );
 
 		$data     = $this->product();
 		$failures = $data['records']['activity']['failures'];
 
-		$this->assertSame( 'client-known', $failures[0]['client_id'] );
-		$this->assertArrayNotHasKey( 'client_registered', $failures[0] );
-		$this->assertSame( array( 'event' => 'reuse_revoked' ), $failures[0]['sign_in_details'] );
-		foreach ( array( $failures[1], $failures[2] ) as $unregistered ) {
+		foreach ( array( $failures[0], $failures[1] ) as $registered ) {
+			$this->assertSame( 'client-known', $registered['client_id'] );
+			$this->assertArrayNotHasKey( 'client_registered', $registered );
+		}
+		$this->assertSame( array( 'event' => 'reuse_revoked' ), $failures[1]['sign_in_details'] );
+		foreach ( array( $failures[2], $failures[3] ) as $unregistered ) {
 			$this->assertArrayNotHasKey( 'client_id', $unregistered );
 			$this->assertFalse( $unregistered['client_registered'] );
 		}
@@ -494,8 +495,11 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 			$this->assertSame( 'none', $data['server']['bearer_header_via'], $not_a_bearer_credential );
 		}
 
+		// the same header, and no fallback: it must also authenticate
 		$_SERVER['HTTP_AUTHORIZATION'] = "Bearer\t" . $this->agent_token;
-		$data                          = $this->request( '/site', $fallback )->get_data();
+		$response                      = $this->request( '/site', array( 'Authorization' => "Bearer\t" . $this->agent_token ) );
+		$this->assertSame( 200, $response->get_status() );
+		$data = $response->get_data();
 		$this->assertSame( 'HTTP_AUTHORIZATION', $data['server']['bearer_header_via'] );
 	}
 }
