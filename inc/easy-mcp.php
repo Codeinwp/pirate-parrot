@@ -218,8 +218,9 @@ class TI_Parrot_Easy_MCP {
 	/**
 	 * Who can connect: API credentials, registered sign-in clients, the
 	 * grants users gave them and the access those grants issued. Credential
-	 * hashes, the credential prefix and the credential name (the product withholds names
-	 * from what an owner copies to support) are never selected.
+	 * hashes, the credential prefix and the credential name (the product
+	 * withholds names from what an owner copies to support) are never
+	 * selected.
 	 *
 	 * @return array<string, array{total: int, rows: list<array<string, mixed>>}>
 	 */
@@ -620,7 +621,7 @@ class TI_Parrot_Easy_MCP {
 	/**
 	 * @param mixed $url URL.
 	 *
-	 * @return string Its host, or '' when it has none.
+	 * @return string Its host as host_name() gives it, or '' when it has none.
 	 */
 	public static function host( $url ) {
 		$host = is_string( $url ) ? parse_url( $url, PHP_URL_HOST ) : '';
