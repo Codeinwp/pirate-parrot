@@ -261,7 +261,12 @@ class Test_Easy_Mcp extends WP_UnitTestCase {
 
 	public function test_a_host_that_is_neither_an_address_nor_a_plain_name_is_withheld() {
 		$this->assertSame( '', TI_Parrot_Easy_MCP::host_name( '[fe80::1234%25en0]' ) );
+		// addresses in spellings PHP's validator refuses and a browser accepts
+		foreach ( array( '192.0.2.001', '3221225985', '0xC0000201', '192.0.2.001.' ) as $address ) {
+			$this->assertSame( '', TI_Parrot_Easy_MCP::host_name( $address ), $address );
+		}
 		$this->assertSame( 'claude.ai', TI_Parrot_Easy_MCP::host_name( 'claude.ai' ) );
+		$this->assertSame( '3d-print.example', TI_Parrot_Easy_MCP::host_name( '3d-print.example' ) );
 		$this->assertSame( array(), TI_Parrot_Easy_MCP::sign_in_details( array( 'redirect_host' => 'https://[fe80::1234%25en0]' ) ) );
 	}
 

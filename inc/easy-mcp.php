@@ -262,8 +262,8 @@ class TI_Parrot_Easy_MCP {
 			$clients[ $index ] = $client;
 		}
 		foreach ( $access as $index => $row ) {
-			// the stored URL is the client's own text; its host says which
-			// site the access was issued for
+			// the stored URL is the client's own text; only its host is
+			// emitted, enough to tell staging from production
 			if ( isset( $row['resource'] ) ) {
 				$access[ $index ]['resource_host'] = self::host( $row['resource'] );
 			}
@@ -637,6 +637,11 @@ class TI_Parrot_Easy_MCP {
 		$address = trim( $host, '[].' );
 		if ( filter_var( $address, FILTER_VALIDATE_IP ) ) {
 			return self::network( $address );
+		}
+		// no top-level domain starts with a digit: such a host is an address
+		// in a spelling the validator refuses ("192.0.2.001", "0xC0000201")
+		if ( preg_match( '/(^|\.)[0-9][a-z0-9]*$/i', $address ) ) {
+			return '';
 		}
 
 		return preg_match( '/^[a-z0-9._-]+$/i', $host ) ? $host : '';
