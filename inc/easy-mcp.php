@@ -640,7 +640,7 @@ class TI_Parrot_Easy_MCP {
 		}
 		// every label a number: an address in a spelling the validator
 		// refuses and a browser accepts ("192.0.2.001", "0xC0000201")
-		if ( preg_match( '/^(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+))*$/i', $address ) ) {
+		if ( preg_match( '/^(0x[0-9a-f]*|[0-9]+)(\.(0x[0-9a-f]*|[0-9]+))*$/i', $address ) ) {
 			return '';
 		}
 
