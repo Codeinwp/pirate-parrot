@@ -30,7 +30,8 @@ class TI_Parrot_Product_Settings {
 	/**
 	 * slug => array(
 	 *   'label'       => human label,
-	 *   'theme_mods'  => stylesheet whose theme_mods key names to list (themes),
+	 *   'theme_mods'  => true for a theme: its customizer settings are read by
+	 *                    TI_Parrot_Theme_Settings,
 	 *   'options'     => option_name => true (whole row is safe)
 	 *                                 | array of allowed keys / dot paths.
 	 * )
@@ -43,7 +44,7 @@ class TI_Parrot_Product_Settings {
 		return array(
 			'neve' => array(
 				'label'      => 'Neve',
-				'theme_mods' => 'neve',
+				'theme_mods' => true,
 				'options'    => array(
 					'neve_pro_addon_license_data'         => array( 'license', 'price_id', 'expires' ),
 					'neve_pro_settings'                   => true,
@@ -66,7 +67,7 @@ class TI_Parrot_Product_Settings {
 			),
 			'hestia' => array(
 				'label'      => 'Hestia',
-				'theme_mods' => 'hestia',
+				'theme_mods' => true,
 				'options'    => array(
 					'hestia_pro_license_data' => array( 'license', 'plan', 'expires' ),
 					'ti_white_label_inputs'   => array( 'white_label', 'theme_name' ),
@@ -356,11 +357,13 @@ class TI_Parrot_Product_Settings {
 		}
 
 		if ( ! empty( $product['theme_mods'] ) ) {
-			$mods = self::theme_mod_keys( $product['theme_mods'] );
-			if ( ! empty( $mods ) ) {
-				// key names only: the values are the full customizer state,
-				// including owner-authored HTML and layout blobs
-				$result['customizer_settings_set'] = $mods;
+			$theme = TI_Parrot_Theme_Settings::collect( $slug );
+			if ( null !== $theme ) {
+				// every stored name; values only where the theme's
+				// settings were audited (see TI_Parrot_Theme_Settings)
+				$result['customizer_settings_set'] = $theme['names'];
+				unset( $theme['names'] );
+				$result['theme_settings'] = $theme;
 			}
 		}
 
@@ -487,28 +490,5 @@ class TI_Parrot_Product_Settings {
 		}
 
 		return $value;
-	}
-
-	/**
-	 * Names of the theme mods a theme has stored — never their values.
-	 *
-	 * @param string $stylesheet Stylesheet slug.
-	 *
-	 * @return array Mod names.
-	 */
-	static function theme_mod_keys( $stylesheet ) {
-		$mods = get_option( 'theme_mods_' . $stylesheet, array() );
-		if ( ! is_array( $mods ) ) {
-			return array();
-		}
-		$names = array();
-		foreach ( array_keys( $mods ) as $name ) {
-			if ( is_string( $name ) && 0 !== strpos( $name, '0' ) ) {
-				$names[] = $name;
-			}
-		}
-		sort( $names );
-
-		return $names;
 	}
 }
