@@ -218,6 +218,7 @@ class TI_Parrot_Agent_API {
 				),
 				'active_plugins'      => $active_plugins,
 				'server'              => $this->get_server_facts(),
+				'scheduler'           => TI_Parrot_Scheduler::facts(),
 			)
 		);
 	}
@@ -299,6 +300,9 @@ class TI_Parrot_Agent_API {
 		if ( TI_Parrot_Easy_MCP::is_installed() ) {
 			$sections[ TI_Parrot_Easy_MCP::SLUG ] = TI_Parrot_Easy_MCP::LABEL;
 		}
+		if ( TI_Parrot_Revive_Social::is_installed() ) {
+			$sections[ TI_Parrot_Revive_Social::SLUG ] = TI_Parrot_Revive_Social::LABEL;
+		}
 		foreach ( $this->get_providers() as $slug => $provider ) {
 			$sections[ $slug ] = $provider['label'];
 		}
@@ -325,8 +329,9 @@ class TI_Parrot_Agent_API {
 		$providers = $this->get_providers();
 		$settings  = TI_Parrot_Product_Settings::collect( $slug );
 		$easy_mcp  = TI_Parrot_Easy_MCP::SLUG === $slug && TI_Parrot_Easy_MCP::is_installed();
+		$revive    = TI_Parrot_Revive_Social::SLUG === $slug && TI_Parrot_Revive_Social::is_installed();
 
-		if ( null === $settings && ! isset( $providers[ $slug ] ) && ! $easy_mcp ) {
+		if ( null === $settings && ! isset( $providers[ $slug ] ) && ! $easy_mcp && ! $revive ) {
 			return new WP_Error( 'pp_unknown_section', __( 'No diagnostics available under this slug.', 'pirate-parrot' ), array( 'status' => 404 ) );
 		}
 
@@ -342,6 +347,15 @@ class TI_Parrot_Agent_API {
 			// its settings and its stored records (last diagnostics run,
 			// connections, activity log), read without any product code
 			$response += TI_Parrot_Easy_MCP::collect();
+		}
+
+		if ( $revive ) {
+			// its stored records (sharing state, accounts, queue, log);
+			// accounts are named by network and number in the settings too
+			if ( isset( $response['settings'] ) ) {
+				$response['settings'] = TI_Parrot_Revive_Social::name_accounts( $response['settings'], TI_Parrot_Revive_Social::aliases() );
+			}
+			$response['records'] = TI_Parrot_Revive_Social::collect();
 		}
 
 		if ( isset( $providers[ $slug ] ) ) {
