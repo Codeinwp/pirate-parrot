@@ -158,7 +158,8 @@ class Test_Agent_Api extends WP_UnitTestCase {
 		$response = $this->request( '/crashes', $this->agent_token );
 
 		$this->assertSame( 200, $response->get_status() );
-		$this->assertSame( array( 'products' => array() ), $response->get_data() );
+		$this->assertSame( array( 'products', 'php_error_log' ), array_keys( $response->get_data() ) );
+		$this->assertSame( array(), $response->get_data()['products'] );
 	}
 
 	public function test_crashes_section_lists_sdk_crash_data_and_skips_malformed() {

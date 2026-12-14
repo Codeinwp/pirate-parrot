@@ -456,7 +456,13 @@ class TI_Parrot_Agent_API {
 			);
 		}
 
-		return $this->respond( array( 'products' => $products ) );
+		return $this->respond(
+			array(
+				'products'      => $products,
+				// fatal errors of the company's products in the PHP error log
+				'php_error_log' => TI_Parrot_Php_Error_Log::collect(),
+			)
+		);
 	}
 
 	function get_integrity_index( $request ) {
