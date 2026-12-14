@@ -13,6 +13,11 @@
  */
 class Test_Revive_Social extends WP_UnitTestCase {
 
+	/**
+	 * @var int
+	 */
+	public static $wall_clock = 0;
+
 	const TWITTER = 'twitter_111222333_111222333';
 
 	const TWITTER_OWN = 'twitter_444555666_444555666';
@@ -497,6 +502,34 @@ class Test_Revive_Social extends WP_UnitTestCase {
 		$this->assertSame( '2026-07-01T12:00:00+00:00', $product['records']['log']['last_success'] );
 		$this->assertSame( '2026-12-01T12:00:00+00:00', $product['records']['log']['last_error'] );
 		$this->assertSame( array( '2036-07-01T12:00:00+00:00' ), $product['records']['queue'][0]['next_slots'] );
+	}
+
+	public function test_a_slot_is_late_by_the_wall_clock_the_plugin_uses() {
+		update_option( 'rop_data', array( 'services' => array() ) );
+		update_option( 'timezone_string', 'Europe/Bucharest' );
+		// 03:30 on the night the clocks jump from 03:00 to 04:00: read as a real
+		// moment it is 01:30 UTC, which is still ahead of 01:10 UTC
+		$skipped = gmmktime( 3, 30, 0, 3, 29, 2026 );
+		update_option( 'rop_schedules_data', array( 'rop_events_timeline' => array( self::TWITTER => array( $skipped ) ) ) );
+		add_filter( 'pre_option_gmt_offset', array( $this, 'frozen_offset' ) );
+		self::$wall_clock = $skipped + 40 * MINUTE_IN_SECONDS;
+
+		$product = $this->product();
+
+		// the site's clock shows 04:10: the plugin drops the slot as 40 minutes late
+		$this->assertSame( 1, $product['records']['queue'][0]['late_slots'] );
+
+		self::$wall_clock = $skipped + 10 * MINUTE_IN_SECONDS;
+		$product          = $this->product();
+		$this->assertSame( 0, $product['records']['queue'][0]['late_slots'] );
+	}
+
+	/**
+	 * current_time( 'timestamp' ) is time() plus this offset: the offset that
+	 * puts the wall clock at self::$wall_clock.
+	 */
+	public function frozen_offset() {
+		return ( self::$wall_clock - time() ) / HOUR_IN_SECONDS;
 	}
 
 	public function test_nothing_in_a_full_answer_is_blanked_by_the_redaction() {

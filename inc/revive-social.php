@@ -305,14 +305,15 @@ class TI_Parrot_Revive_Social {
 	static function queue( $aliases ) {
 		$queue    = self::stored( 'rop_queue', 'queue' );
 		$timeline = self::stored( 'rop_schedules_data', 'rop_events_timeline' );
-		$late     = time() - self::LATE_SLOT_SECONDS;
+		// the plugin compares a slot with the site's wall clock, so lateness is judged the same way
+		$late     = (int) current_time( 'timestamp' ) - self::LATE_SLOT_SECONDS;
 		$rows     = array();
 		foreach ( $aliases as $id => $alias ) {
 			if ( count( $rows ) >= self::MAX_ACCOUNTS || ( ! isset( $queue[ $id ] ) && ! isset( $timeline[ $id ] ) ) ) {
 				continue;
 			}
 			$planned = isset( $timeline[ $id ] ) && is_array( $timeline[ $id ] ) ? $timeline[ $id ] : array();
-			$slots   = array_map( array( __CLASS__, 'utc' ), array_filter( $planned, 'is_numeric' ) );
+			$slots   = array_map( 'intval', array_filter( $planned, 'is_numeric' ) );
 			sort( $slots );
 			$late_slots = 0;
 			$next       = array();
@@ -321,7 +322,7 @@ class TI_Parrot_Revive_Social {
 					$late_slots++;
 				}
 				if ( count( $next ) < self::MAX_SLOTS ) {
-					$next[] = gmdate( 'c', $slot );
+					$next[] = gmdate( 'c', self::utc( $slot ) );
 				}
 			}
 			$batches = isset( $queue[ $id ] ) && is_array( $queue[ $id ] ) ? $queue[ $id ] : array();
