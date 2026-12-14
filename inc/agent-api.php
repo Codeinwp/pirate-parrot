@@ -303,6 +303,9 @@ class TI_Parrot_Agent_API {
 		if ( TI_Parrot_Revive_Social::is_installed() ) {
 			$sections[ TI_Parrot_Revive_Social::SLUG ] = TI_Parrot_Revive_Social::LABEL;
 		}
+		if ( null !== TI_Parrot_Site_Editor::slug() ) {
+			$sections[ TI_Parrot_Site_Editor::slug() ] = TI_Parrot_Site_Editor::label();
+		}
 		foreach ( $this->get_providers() as $slug => $provider ) {
 			$sections[ $slug ] = $provider['label'];
 		}
@@ -330,8 +333,9 @@ class TI_Parrot_Agent_API {
 		$settings  = TI_Parrot_Product_Settings::collect( $slug );
 		$easy_mcp  = TI_Parrot_Easy_MCP::SLUG === $slug && TI_Parrot_Easy_MCP::is_installed();
 		$revive    = TI_Parrot_Revive_Social::SLUG === $slug && TI_Parrot_Revive_Social::is_installed();
+		$editor    = TI_Parrot_Site_Editor::slug() === $slug;
 
-		if ( null === $settings && ! isset( $providers[ $slug ] ) && ! $easy_mcp && ! $revive ) {
+		if ( null === $settings && ! isset( $providers[ $slug ] ) && ! $easy_mcp && ! $revive && ! $editor ) {
 			return new WP_Error( 'pp_unknown_section', __( 'No diagnostics available under this slug.', 'pirate-parrot' ), array( 'status' => 404 ) );
 		}
 
@@ -356,6 +360,11 @@ class TI_Parrot_Agent_API {
 				$response['settings'] = TI_Parrot_Revive_Social::name_accounts( $response['settings'], TI_Parrot_Revive_Social::aliases() );
 			}
 			$response['records'] = TI_Parrot_Revive_Social::collect();
+		}
+
+		if ( $editor ) {
+			// the active block theme: what was saved in the Site Editor
+			$response['records'] = array( 'site_editor' => TI_Parrot_Site_Editor::collect() );
 		}
 
 		if ( isset( $providers[ $slug ] ) ) {
