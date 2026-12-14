@@ -30,8 +30,6 @@ class TI_Parrot_Revive_Social {
 
 	const MAX_LOG_ENTRIES = 30;
 
-	const MAX_DETAIL_LENGTH = 200;
-
 	// the plugin drops a share that is this late, without sharing it
 	const LATE_SLOT_SECONDS = 900;
 
@@ -187,18 +185,12 @@ class TI_Parrot_Revive_Social {
 	 * @return array{start_flag: string, runs_on: string, job: array<string, mixed>|null, one_time_jobs: list<array<string, mixed>>, environment_type: string, staging_constants: list<string>, remote_cron: array{enabled: bool, registered: bool, terms_agreed: bool}, linkedin_reconnect_notice: bool}
 	 */
 	static function sharing() {
-		$remote  = filter_var( get_option( 'rop_use_remote_cron', false ), FILTER_VALIDATE_BOOLEAN );
-		$runs_on = 'wp_cron';
-		if ( $remote ) {
-			$runs_on = 'remote_cron';
-		} elseif ( function_exists( 'as_has_scheduled_action' ) ) {
-			// the plugin schedules through Action Scheduler when a plugin on the site provides it
-			$runs_on = 'action_scheduler';
-		}
+		$remote = filter_var( get_option( 'rop_use_remote_cron', false ), FILTER_VALIDATE_BOOLEAN );
 
 		$one_time = array();
 		foreach ( array( 'rop_cron_job_once', 'rop_cron_job_publish_now' ) as $hook ) {
-			$job = self::job( $hook, $runs_on );
+			// scheduled on the site, with the remote cron too
+			$job = self::job( $hook, self::local_scheduler( 'as_schedule_single_action' ) );
 			if ( null !== $job && null !== $job['next_run'] ) {
 				$one_time[] = $job;
 			}
@@ -211,16 +203,19 @@ class TI_Parrot_Revive_Social {
 			}
 		}
 
-		$flag = get_option( 'rop_is_sharing_cron_active', '' );
+		$flag    = get_option( 'rop_is_sharing_cron_active', '' );
+		$runs_on = $remote ? 'remote_cron' : self::local_scheduler( 'as_schedule_recurring_action' );
 
 		return array(
 			// the plugin's own record of Start/Stop: "yes", "no", or empty when never set
 			'start_flag'                => is_string( $flag ) && in_array( $flag, array( 'yes', 'no' ), true ) ? $flag : '',
 			'runs_on'                   => $runs_on,
-			// the recurring job that shares; null next_run means it is not scheduled
-			'job'                       => self::job( 'rop_cron_job', $runs_on ),
+			// the recurring job that shares; null with the remote cron,
+			// which keeps it off the site; a null next_run means it is not scheduled
+			'job'                       => $remote ? null : self::job( 'rop_cron_job', $runs_on ),
 			'one_time_jobs'             => $one_time,
-			// the plugin shares nothing unless this is "production"
+			// other than "production", the plugin treats the site as
+			// staging and holds back the shares of its own posts
 			'environment_type'          => function_exists( 'wp_get_environment_type' ) ? wp_get_environment_type() : '',
 			// each of these also makes the plugin treat the site as staging
 			'staging_constants'         => $constants,
@@ -234,20 +229,28 @@ class TI_Parrot_Revive_Social {
 	}
 
 	/**
-	 * One job of the plugin, read from the scheduler the plugin uses.
-	 * With the remote cron nothing is scheduled on the site.
+	 * The scheduler the plugin gives a job to on this site: Action
+	 * Scheduler when a plugin provides the function it schedules with.
 	 *
-	 * @param string $hook    Hook name.
-	 * @param string $runs_on remote_cron, action_scheduler or wp_cron.
+	 * @param string $function The Action Scheduler function the plugin calls for this kind of job.
 	 *
-	 * @return array<string, mixed>|null Null when the scheduler holds no record to read.
+	 * @return string action_scheduler or wp_cron.
 	 */
-	static function job( $hook, $runs_on ) {
-		if ( 'action_scheduler' === $runs_on ) {
+	static function local_scheduler( $function ) {
+		return function_exists( $function ) ? 'action_scheduler' : 'wp_cron';
+	}
+
+	/**
+	 * One job of the plugin, read from the scheduler that holds it.
+	 *
+	 * @param string $hook      Hook name.
+	 * @param string $scheduler action_scheduler or wp_cron.
+	 *
+	 * @return array<string, mixed>|null Null when the site has no Action Scheduler table to read.
+	 */
+	static function job( $hook, $scheduler ) {
+		if ( 'action_scheduler' === $scheduler ) {
 			return TI_Parrot_Scheduler::action_event( $hook );
-		}
-		if ( 'wp_cron' !== $runs_on ) {
-			return null;
 		}
 		$event = TI_Parrot_Scheduler::cron_event( $hook );
 
@@ -292,25 +295,24 @@ class TI_Parrot_Revive_Social {
 	}
 
 	/**
-	 * What waits to be shared, per account. The plugin keeps its times
-	 * in site-local seconds; they are returned in UTC.
+	 * What waits to be shared, per account. The plugin queues one batch
+	 * of posts for each planned slot.
 	 *
 	 * @param array<string, string> $aliases Account id => name.
 	 *
-	 * @return list<array{account: string, queued_shares: int, planned_slots: int, late_slots: int, next_slots: list<string>}>
+	 * @return list<array{account: string, queued_batches: int, queued_posts: int, planned_slots: int, late_slots: int, next_slots: list<string>}>
 	 */
 	static function queue( $aliases ) {
 		$queue    = self::stored( 'rop_queue', 'queue' );
 		$timeline = self::stored( 'rop_schedules_data', 'rop_events_timeline' );
-		$offset   = self::utc_offset();
-		$late     = time() + $offset - self::LATE_SLOT_SECONDS;
+		$late     = time() - self::LATE_SLOT_SECONDS;
 		$rows     = array();
 		foreach ( $aliases as $id => $alias ) {
 			if ( count( $rows ) >= self::MAX_ACCOUNTS || ( ! isset( $queue[ $id ] ) && ! isset( $timeline[ $id ] ) ) ) {
 				continue;
 			}
 			$planned = isset( $timeline[ $id ] ) && is_array( $timeline[ $id ] ) ? $timeline[ $id ] : array();
-			$slots   = array_map( 'intval', array_filter( $planned, 'is_numeric' ) );
+			$slots   = array_map( array( __CLASS__, 'utc' ), array_filter( $planned, 'is_numeric' ) );
 			sort( $slots );
 			$late_slots = 0;
 			$next       = array();
@@ -319,15 +321,21 @@ class TI_Parrot_Revive_Social {
 					$late_slots++;
 				}
 				if ( count( $next ) < self::MAX_SLOTS ) {
-					$next[] = gmdate( 'c', $slot - $offset );
+					$next[] = gmdate( 'c', $slot );
 				}
 			}
+			$batches = isset( $queue[ $id ] ) && is_array( $queue[ $id ] ) ? $queue[ $id ] : array();
+			$posts   = 0;
+			foreach ( $batches as $batch ) {
+				$posts += is_array( $batch ) ? count( $batch ) : 1;
+			}
 			$rows[] = array(
-				'account'       => $alias,
-				'queued_shares' => isset( $queue[ $id ] ) && is_array( $queue[ $id ] ) ? count( $queue[ $id ] ) : 0,
-				'planned_slots' => count( $slots ),
-				'late_slots'    => $late_slots,
-				'next_slots'    => $next,
+				'account'        => $alias,
+				'queued_batches' => count( $batches ),
+				'queued_posts'   => $posts,
+				'planned_slots'  => count( $slots ),
+				'late_slots'     => $late_slots,
+				'next_slots'     => $next,
 			);
 		}
 
@@ -335,22 +343,33 @@ class TI_Parrot_Revive_Social {
 	}
 
 	/**
-	 * @return int Seconds the site's clock is ahead of UTC.
+	 * The plugin stores a time as the site's wall clock read as if it
+	 * were UTC. The site's timezone gives the real moment, with the
+	 * offset that applied on that date.
+	 *
+	 * @param int|string $local A time as the plugin stores it.
+	 *
+	 * @return int Unix time.
 	 */
-	static function utc_offset() {
-		return (int) round( (float) get_option( 'gmt_offset', 0 ) * HOUR_IN_SECONDS );
+	static function utc( $local ) {
+		$zone = (string) get_option( 'timezone_string', '' );
+		if ( '' === $zone ) {
+			return (int) $local - (int) round( (float) get_option( 'gmt_offset', 0 ) * HOUR_IN_SECONDS );
+		}
+		$moment = date_create( gmdate( 'Y-m-d H:i:s', (int) $local ), timezone_open( $zone ) );
+
+		return $moment ? (int) $moment->format( 'U' ) : (int) $local;
 	}
 
 	/**
 	 * The sharing log, newest first. A message is never returned: it is
 	 * read only to name the network and to match a known problem.
 	 *
-	 * @return array{stored_entries: int, successes: int, errors: int, last_success: string|null, last_error: string|null, entries: list<array{time: string|null, type: string, network: string, known_issue?: string, detail?: string}>}
+	 * @return array{stored_entries: int, successes: int, errors: int, last_success: string|null, last_error: string|null, entries: list<array{time: string|null, type: string, network: string, known_issue?: string, x_error?: string}>}
 	 */
 	static function log() {
 		$stored = get_option( 'rop_logs', array() );
 		$stored = is_array( $stored ) ? $stored : array();
-		$offset = self::utc_offset();
 		$counts = array(
 			'success' => 0,
 			'error'   => 0,
@@ -366,7 +385,7 @@ class TI_Parrot_Revive_Social {
 				// "info" lines are progress notes of the plugin
 				continue;
 			}
-			$time    = isset( $record['time'] ) && is_numeric( $record['time'] ) ? gmdate( 'c', (int) $record['time'] - $offset ) : null;
+			$time    = isset( $record['time'] ) && is_numeric( $record['time'] ) ? gmdate( 'c', self::utc( $record['time'] ) ) : null;
 			$message = isset( $record['message'] ) && is_string( $record['message'] ) ? $record['message'] : '';
 			$counts[ $type ]++;
 			if ( null === $last[ $type ] ) {
@@ -453,12 +472,26 @@ class TI_Parrot_Revive_Social {
 	}
 
 	/**
+	 * Error texts of X that say why a share failed. Only these words are
+	 * ever returned for an X error.
+	 *
+	 * @return list<string>
+	 */
+	static function x_errors() {
+		return array(
+			'duplicate content', 'not permitted to perform this action', 'too many requests', 'rate limit',
+			'daily limit', 'limit reached', 'unauthorized', 'forbidden', 'suspended', 'could not authenticate',
+			'invalid or expired', 'invalid response from x server',
+		);
+	}
+
+	/**
 	 * What an error message may show: the plugin's explanation when the
-	 * error is one it knows, and for X the error text X returned.
+	 * error is one it knows, and for X which known error X returned.
 	 *
 	 * @param string $message Log message.
 	 *
-	 * @return array{known_issue?: string, detail?: string}
+	 * @return array{known_issue?: string, x_error?: string}
 	 */
 	static function error_facts( $message ) {
 		$facts = array();
@@ -470,27 +503,14 @@ class TI_Parrot_Revive_Social {
 		}
 		// "Error posting on X: {text from X} | Additional info: {response}"
 		if ( preg_match( '/Error posting on X: (.*?) \| Additional info:/s', $message, $match ) ) {
-			$facts['detail'] = self::plain_text( $match[1] );
+			foreach ( self::x_errors() as $error ) {
+				if ( false !== stripos( $match[1], $error ) ) {
+					$facts['x_error'] = $error;
+					break;
+				}
+			}
 		}
 
 		return $facts;
-	}
-
-	/**
-	 * A short error text without what could identify an account or act
-	 * as a credential: links, addresses, handles and long codes.
-	 *
-	 * @param string $text Text.
-	 *
-	 * @return string
-	 */
-	static function plain_text( $text ) {
-		$text = wp_strip_all_tags( $text, true );
-		$text = preg_replace( '#\b[a-z][a-z0-9+.-]*://\S+#i', '[link]', $text );
-		$text = preg_replace( '/\S*@\S+/', '[name]', $text );
-		$text = preg_replace( '/[A-Za-z0-9_\-.=+\/]{24,}/', '[code]', $text );
-		$text = trim( preg_replace( '/\s+/', ' ', (string) $text ) );
-
-		return strlen( $text ) > self::MAX_DETAIL_LENGTH ? substr( $text, 0, self::MAX_DETAIL_LENGTH ) . '…' : $text;
 	}
 }
