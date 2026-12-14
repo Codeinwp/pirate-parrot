@@ -2,7 +2,7 @@
 /**
  * State of the site's task schedulers: WP-Cron and Action Scheduler.
  *
- * Read with core functions and one read-only query on the Action
+ * Read with core functions and read-only queries on the Action
  * Scheduler table. No scheduler code is called, so a stuck or broken
  * scheduler can be read.
  *
@@ -157,7 +157,8 @@ class TI_Parrot_Scheduler {
 	}
 
 	/**
-	 * Pending and failed actions, of one hook or of every hook.
+	 * Pending actions and the actions that failed in the last days, of
+	 * one hook or of every hook.
 	 *
 	 * @param string $hook Hook name, empty for every hook.
 	 *
@@ -180,7 +181,7 @@ class TI_Parrot_Scheduler {
 			'pending'                 => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE status = 'pending'" . $filter ),
 			'overdue'                 => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE status = 'pending' AND scheduled_date_gmt < %s", $due ) . $filter ),
 			'longest_overdue_minutes' => null === $oldest ? 0 : self::overdue_minutes( (int) strtotime( $oldest . ' UTC' ) ),
-			'failed_recently'         => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE status = 'failed' AND scheduled_date_gmt > %s", $since ) . $filter ),
+			'failed_recently'         => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE status = 'failed' AND last_attempt_gmt > %s", $since ) . $filter ),
 		);
 	}
 

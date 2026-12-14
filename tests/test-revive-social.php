@@ -185,8 +185,9 @@ class Test_Revive_Social extends WP_UnitTestCase {
 		$this->action( 'rop_cron_job', 'pending', 5 );
 		$this->action( 'other_job', 'pending', -40 );
 		$this->action( 'other_job', 'pending', -5 );
-		$this->action( 'other_job', 'failed', -60 );
-		$this->action( 'other_job', 'failed', -10 * DAY_IN_SECONDS / 60 );
+		// failed half an hour ago, scheduled long before
+		$this->action( 'other_job', 'failed', -10 * DAY_IN_SECONDS / 60, 30 );
+		$this->action( 'other_job', 'failed', -10 * DAY_IN_SECONDS / 60, 10 * DAY_IN_SECONDS / 60 );
 		$this->action( 'other_job', 'complete', -60, 59 );
 
 		$scheduler = $this->scheduler();
@@ -300,23 +301,24 @@ class Test_Revive_Social extends WP_UnitTestCase {
 		$local = $now + 2 * HOUR_IN_SECONDS;
 		$slots = array( $local + 3600, $local - 20 * 60, $local - 5 * 60, 'soon' );
 		update_option( 'rop_schedules_data', array( 'rop_events_timeline' => array( self::TWITTER => $slots, self::FACEBOOK => 'broken' ) ) );
-		update_option( 'rop_queue', array( 'queue' => array( self::TWITTER => array( array( 12 ), array( 15 ) ), 'default' => array( 1 ) ) ) );
+		update_option( 'rop_queue', array( 'queue' => array( self::TWITTER => array( array( 12, 15, 18 ), array( 21 ), 24 ), 'default' => array( 1 ) ) ) );
 
 		$product = $this->product();
 		$queue   = $product['records']['queue'];
 
 		$this->assertSame(
 			array(
-				'account'       => 'twitter_1',
-				'queued_shares' => 2,
-				'planned_slots' => 3,
+				'account'        => 'twitter_1',
+				'queued_batches' => 3,
+				'queued_posts'   => 5,
+				'planned_slots'  => 3,
 				// more than 15 minutes late: the plugin drops it unshared
-				'late_slots'    => 1,
-				'next_slots'    => array( gmdate( 'c', $now - 20 * 60 ), gmdate( 'c', $now - 5 * 60 ), gmdate( 'c', $now + 3600 ) ),
+				'late_slots'     => 1,
+				'next_slots'     => array( gmdate( 'c', $now - 20 * 60 ), gmdate( 'c', $now - 5 * 60 ), gmdate( 'c', $now + 3600 ) ),
 			),
 			$queue[1]
 		);
-		$this->assertSame( array( 'account' => 'facebook_1', 'queued_shares' => 0, 'planned_slots' => 0, 'late_slots' => 0, 'next_slots' => array() ), $queue[0] );
+		$this->assertSame( array( 'account' => 'facebook_1', 'queued_batches' => 0, 'queued_posts' => 0, 'planned_slots' => 0, 'late_slots' => 0, 'next_slots' => array() ), $queue[0] );
 		$this->assertCount( 2, $queue );
 	}
 
@@ -370,13 +372,15 @@ class Test_Revive_Social extends WP_UnitTestCase {
 		update_option( 'rop_remote_cron_terms_agree', true );
 		update_option( 'rop_is_sharing_cron_active', 'maybe' );
 		wp_schedule_event( time() + 60, 'hourly', 'rop_cron_job' );
+		wp_schedule_single_event( time() + 10, 'rop_cron_job_publish_now' );
 
 		$product = $this->product();
 		$sharing = $product['records']['sharing'];
 
 		$this->assertSame( 'remote_cron', $sharing['runs_on'] );
 		$this->assertNull( $sharing['job'] );
-		$this->assertSame( array(), $sharing['one_time_jobs'] );
+		// "Share now" is scheduled on the site in every mode
+		$this->assertSame( array( 'rop_cron_job_publish_now' ), wp_list_pluck( $sharing['one_time_jobs'], 'hook' ) );
 		$this->assertSame( '', $sharing['start_flag'] );
 		$this->assertSame( array( 'enabled' => true, 'registered' => true, 'terms_agreed' => true ), $sharing['remote_cron'] );
 		$this->assertStringNotContainsString( 'REMOTE-SECRET', wp_json_encode( $product ) );
@@ -429,21 +433,24 @@ class Test_Revive_Social extends WP_UnitTestCase {
 				array( 'channel' => 'rop_logs', 'type' => 'error', 'time' => $local - 200, 'message' => 'Unable to share post for facebook. (#200) If posting to a group, requires app being installed in the group {"access_token":"PAGE-SECRET"}' ),
 				array( 'channel' => 'rop_logs', 'type' => 'error', 'time' => 'never', 'message' => 'Something failed for My private title, ' . str_repeat( 'z', 60 ) . ' twitter' ),
 				'not an entry',
-				array( 'channel' => 'rop_logs', 'type' => 'error', 'time' => $local - 100, 'message' => "Error posting on X: You are not <b>permitted</b> to post.\nSee https://x.example/help?u=janeroe or mail jane@example.com, ref " . str_repeat( 'Ab1', 10 ) . ' | Additional info: {"oauth_token":"X-SECRET"}' ),
+				array( 'channel' => 'rop_logs', 'type' => 'error', 'time' => $local - 150, 'message' => 'Error posting on X: User 987654321 did something odd, see https://x.example/help?u=janeroe | Additional info: {"note":"Too Many Requests"}' ),
+				array( 'channel' => 'rop_logs', 'type' => 'error', 'time' => $local - 100, 'message' => 'Error posting on X: User 123456789: You are NOT permitted to perform this action. | Additional info: {"oauth_token":"X-SECRET"}' ),
 			)
 		);
 
 		$product = $this->product();
 		$log     = $product['records']['log'];
 
-		$this->assertSame( 10, $log['stored_entries'] );
+		$this->assertSame( 11, $log['stored_entries'] );
 		$this->assertSame( 4, $log['successes'] );
-		$this->assertSame( 4, $log['errors'] );
+		$this->assertSame( 5, $log['errors'] );
 		$this->assertSame( gmdate( 'c', $now - 240 ), $log['last_success'] );
 		$this->assertSame( gmdate( 'c', $now - 100 ), $log['last_error'] );
 		$this->assertSame(
 			array(
-				array( 'time' => gmdate( 'c', $now - 100 ), 'type' => 'error', 'network' => 'twitter', 'detail' => 'You are not permitted to post. See [link] or mail [name] ref [code]' ),
+				array( 'time' => gmdate( 'c', $now - 100 ), 'type' => 'error', 'network' => 'twitter', 'x_error' => 'not permitted to perform this action' ),
+				// an X error text that is not a known one is not returned
+				array( 'time' => gmdate( 'c', $now - 150 ), 'type' => 'error', 'network' => 'twitter' ),
 				array( 'time' => null, 'type' => 'error', 'network' => '' ),
 				array( 'time' => gmdate( 'c', $now - 200 ), 'type' => 'error', 'network' => 'facebook', 'known_issue' => 'If posting to a page, then you might have to reconnect your Facebook account. If posting to a group then you need to install the Revive Social App on the group.' ),
 				array( 'time' => gmdate( 'c', $now - 240 ), 'type' => 'success', 'network' => '' ),
@@ -455,25 +462,41 @@ class Test_Revive_Social extends WP_UnitTestCase {
 			$log['entries']
 		);
 		$json = wp_json_encode( $product );
-		foreach ( array( 'SECRET', 'private', 'jane', 'Acme', 'Hello', 'Fetching', 'x.example', 'Ab1Ab1' ) as $private ) {
+		foreach ( array( 'SECRET', 'private', 'jane', 'Acme', 'Hello', 'Fetching', 'x.example', '123456789', '987654321', 'odd' ) as $private ) {
 			$this->assertStringNotContainsString( $private, $json );
 		}
 	}
 
-	public function test_a_long_x_error_text_is_cut_and_the_entry_list_is_capped() {
+	public function test_the_log_entry_list_is_capped() {
 		update_option( 'rop_data', array( 'services' => array() ) );
-		$entries = array();
-		for ( $i = 0; $i <= TI_Parrot_Revive_Social::MAX_LOG_ENTRIES; $i++ ) {
-			$entries[] = array( 'type' => 'error', 'time' => time(), 'message' => 'Error posting on X: ' . str_repeat( 'too many requests ', 30 ) . ' | Additional info: []' );
-		}
-		update_option( 'rop_logs', $entries );
+		update_option( 'rop_logs', array_fill( 0, TI_Parrot_Revive_Social::MAX_LOG_ENTRIES + 1, array( 'type' => 'error', 'time' => time(), 'message' => 'Error posting on X: Too Many Requests | Additional info: []' ) ) );
 
 		$product = $this->product();
 		$log     = $product['records']['log'];
 
 		$this->assertSame( TI_Parrot_Revive_Social::MAX_LOG_ENTRIES + 1, $log['errors'] );
 		$this->assertCount( TI_Parrot_Revive_Social::MAX_LOG_ENTRIES, $log['entries'] );
-		$this->assertSame( TI_Parrot_Revive_Social::MAX_DETAIL_LENGTH + strlen( '…' ), strlen( $log['entries'][0]['detail'] ) );
+		$this->assertSame( 'too many requests', $log['entries'][0]['x_error'] );
+	}
+
+	public function test_times_use_the_offset_of_their_own_date() {
+		update_option( 'rop_data', array( 'services' => array() ) );
+		update_option( 'timezone_string', 'Europe/Bucharest' );
+		// the plugin stores the site's wall clock: 15:00 in summer, 14:00 in winter
+		update_option(
+			'rop_logs',
+			array(
+				array( 'type' => 'success', 'time' => gmmktime( 15, 0, 0, 7, 1, 2026 ), 'message' => 'Successfully shared A to B on twitter ' ),
+				array( 'type' => 'error', 'time' => gmmktime( 14, 0, 0, 12, 1, 2026 ), 'message' => 'Unable to share' ),
+			)
+		);
+		update_option( 'rop_schedules_data', array( 'rop_events_timeline' => array( self::TWITTER => array( gmmktime( 15, 0, 0, 7, 1, 2036 ) ) ) ) );
+
+		$product = $this->product();
+
+		$this->assertSame( '2026-07-01T12:00:00+00:00', $product['records']['log']['last_success'] );
+		$this->assertSame( '2026-12-01T12:00:00+00:00', $product['records']['log']['last_error'] );
+		$this->assertSame( array( '2036-07-01T12:00:00+00:00' ), $product['records']['queue'][0]['next_slots'] );
 	}
 
 	public function test_nothing_in_a_full_answer_is_blanked_by_the_redaction() {
@@ -495,8 +518,10 @@ class Test_Revive_Social extends WP_UnitTestCase {
 	 * without them.
 	 */
 	public function test_sharing_uses_action_scheduler_and_staging_marks_when_the_site_has_them() {
-		if ( ! function_exists( 'as_has_scheduled_action' ) ) {
-			eval( 'function as_has_scheduled_action() { return false; }' );
+		foreach ( array( 'as_schedule_recurring_action', 'as_schedule_single_action' ) as $function ) {
+			if ( ! function_exists( $function ) ) {
+				eval( 'function ' . $function . '() { return 0; }' );
+			}
 		}
 		if ( ! defined( 'KINSTA_DEV_ENV' ) ) {
 			define( 'KINSTA_DEV_ENV', true );
