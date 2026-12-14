@@ -49,7 +49,8 @@ class TI_Parrot_Php_Error_Log {
 
 			return $result;
 		}
-		if ( ! is_file( $path ) || ! is_readable( $path ) ) {
+		// silenced: PHP warns about a path outside open_basedir
+		if ( ! @is_file( $path ) || ! @is_readable( $path ) ) {
 			$result['reason'] = 'not_readable';
 
 			return $result;
@@ -59,9 +60,27 @@ class TI_Parrot_Php_Error_Log {
 		$result['available']  = true;
 		$result['size_bytes'] = (int) filesize( $path );
 		$result['read_bytes'] = strlen( $text );
-		$result['errors']     = self::errors( $text, TI_Parrot_Integrity::detect() );
+		$result['errors']     = self::errors( $text, self::products() );
 
 		return $result;
+	}
+
+	/**
+	 * @return list<array<string, mixed>> Detected products, each with slug and dir; a product in a linked folder is listed under both paths.
+	 */
+	static function products() {
+		$products = array();
+		foreach ( TI_Parrot_Integrity::detect() as $product ) {
+			$products[] = $product;
+			// PHP logs the real path of a file in a linked folder
+			$real = realpath( $product['dir'] );
+			if ( false !== $real && wp_normalize_path( $real ) !== wp_normalize_path( $product['dir'] ) ) {
+				$product['dir'] = $real;
+				$products[]     = $product;
+			}
+		}
+
+		return $products;
 	}
 
 	/**
@@ -230,7 +249,7 @@ class TI_Parrot_Php_Error_Log {
 
 	/**
 	 * The error text with every path inside it replaced the same way a
-	 * file is, without addresses, and cut.
+	 * file is, without links and email addresses, and cut.
 	 *
 	 * @param string                     $text     First line of the error, without its own file.
 	 * @param list<array<string, mixed>> $products Detected products, each with slug and dir.
@@ -238,13 +257,15 @@ class TI_Parrot_Php_Error_Log {
 	 * @return string
 	 */
 	static function message( $text, $products ) {
-		$paths = array();
-		if ( preg_match_all( '#(?<![\w.])/[^\s:\'"(),]+#', $text, $matches ) ) {
-			$paths = array_unique( $matches[0] );
+		$text = preg_replace( '#[a-z][a-z0-9+.-]*://[^\s\'"<>]+#i', '[url]', $text );
+		// "/folder/file" and "C:\folder\file"
+		$parts = preg_split( '#((?<![\w.])(?:[a-z]:[\\\\/]|/)[^\s:\'"(),]+)#i', (string) $text, -1, PREG_SPLIT_DELIM_CAPTURE );
+		foreach ( $parts as $index => $part ) {
+			if ( 1 === $index % 2 ) {
+				$parts[ $index ] = self::place( $part, $products );
+			}
 		}
-		foreach ( $paths as $path ) {
-			$text = str_replace( $path, self::place( $path, $products ), $text );
-		}
+		$text = implode( '', $parts );
 		$text = preg_replace( '/\S+@\S+\.\S+/', '[address]', $text );
 		$text = trim( preg_replace( '/\s+/', ' ', (string) $text ) );
 

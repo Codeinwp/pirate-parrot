@@ -42,8 +42,10 @@ class Test_Php_Error_Log extends WP_UnitTestCase {
 
 	public function tear_down() {
 		ini_set( 'error_log', $this->ini );
-		if ( file_exists( self::$root . '/php.log' ) ) {
-			unlink( self::$root . '/php.log' );
+		foreach ( array( '/php.log', '/themes/linked' ) as $file ) {
+			if ( file_exists( self::$root . $file ) || is_link( self::$root . $file ) ) {
+				unlink( self::$root . $file );
+			}
 		}
 		foreach ( array( '/plugins/feedzy-rss-feeds', '/plugins/feedzy-rss-feeds-extra', '/plugins', '/themes/neve', '/themes', '' ) as $folder ) {
 			rmdir( self::$root . $folder );
@@ -183,6 +185,38 @@ class Test_Php_Error_Log extends WP_UnitTestCase {
 		foreach ( array( 'private', 'secret', 'example.com', 'other-plugin', 'pp-log-', '/var/' ) as $hidden ) {
 			$this->assertStringNotContainsString( $hidden, $json );
 		}
+	}
+
+	public function test_paths_and_links_inside_an_error_text_are_replaced() {
+		$feedzy = self::$root . '/plugins/feedzy-rss-feeds';
+		$this->write_log(
+			array(
+				'[13-Dec-2026 09:00:00 UTC] PHP Fatal error:  Uncaught Exception: cURL error 28 for https://private.example/feed?secret=1, cache ' . $feedzy . '/cache and ' . $feedzy . '/cache/private.xml, C:\\Users\\private\\site\\file.php, class \\Feedzy\\Import in ' . $feedzy . '/a.php:1',
+			)
+		);
+
+		$log = $this->log();
+
+		$this->assertSame( 'Uncaught Exception: cURL error 28 for [url] cache feedzy-rss-feeds:cache and feedzy-rss-feeds:cache/private.xml, other, class \\Feedzy\\Import', $log['errors'][0]['message'] );
+	}
+
+	public function test_a_product_in_a_linked_folder_is_found_by_its_real_path() {
+		symlink( self::$root . '/themes/neve', self::$root . '/themes/linked' );
+		add_filter( 'pirate_parrot_integrity_products', array( 'Test_Php_Error_Log', 'linked_product' ), 20 );
+		$this->write_log(
+			array(
+				'[13-Dec-2026 09:00:00 UTC] PHP Fatal error:  boom in ' . realpath( self::$root . '/themes/neve' ) . '/functions.php on line 3',
+				'[13-Dec-2026 09:01:00 UTC] PHP Fatal error:  bang in ' . self::$root . '/themes/linked/header.php on line 4',
+			)
+		);
+
+		$log = $this->log();
+
+		$this->assertSame( array( 'hestia:header.php', 'hestia:functions.php' ), wp_list_pluck( $log['errors'], 'file' ) );
+	}
+
+	public static function linked_product( $products ) {
+		return array( array( 'slug' => 'hestia', 'type' => 'theme', 'dir' => self::$root . '/themes/linked' ) );
 	}
 
 	public function test_frames_keep_their_place_and_lose_their_arguments() {
