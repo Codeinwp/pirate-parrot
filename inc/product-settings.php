@@ -322,7 +322,7 @@ class TI_Parrot_Product_Settings {
 	 *
 	 * @param string $slug Product slug.
 	 *
-	 * @return array|null Null when the slug is unknown or nothing is stored.
+	 * @return array|null Null when the slug is unknown or nothing is stored. A theme that is active is reported with nothing stored.
 	 */
 	static function collect( $slug ) {
 		$map = self::map();

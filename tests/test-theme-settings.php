@@ -124,6 +124,20 @@ class Test_Theme_Settings extends WP_UnitTestCase {
 
 		$this->assertSame( array( 'stylesheet' => 'hestia', 'settings' => 3, 'active' => false ), $this->set_of( $sets, 'hestia' ) );
 		$this->assertSame( array( 'stylesheet' => 'hestia-pro', 'settings' => 1, 'active' => true ), $this->set_of( $sets, 'hestia-pro' ) );
+		$this->assertSame( count( $sets ), $settings['theme_settings']['stored_sets_total'] );
+	}
+
+	public function test_the_set_of_another_active_theme_is_marked_active() {
+		update_option( 'theme_mods_hestia', array( 'a' => 1 ) );
+		update_option( 'theme_mods_neve', array( 'b' => 1 ) );
+		$this->activate( 'neve', 'neve' );
+
+		$settings = $this->settings( 'hestia' );
+		$sets     = $settings['theme_settings']['stored_sets'];
+
+		$this->assertFalse( $settings['theme_settings']['active'] );
+		$this->assertSame( array( 'stylesheet' => 'neve', 'settings' => 1, 'active' => true ), $this->set_of( $sets, 'neve' ) );
+		$this->assertSame( array( 'stylesheet' => 'hestia', 'settings' => 1, 'active' => false ), $this->set_of( $sets, 'hestia' ) );
 	}
 
 	public function test_a_theme_that_is_not_active_reports_its_stored_set_as_inactive() {
@@ -148,7 +162,10 @@ class Test_Theme_Settings extends WP_UnitTestCase {
 				'hestia_blog_items'           => 6,
 				'hestia_page_sidebar_layout'  => 'sidebar-right',
 				'hestia_big_title_fs'         => '{"desktop":42,"mobile":18}',
+				'hestia_button_padding_dimensions' => '{"desktop":"{\\"desktop_vertical\\":15,\\"desktop_horizontal\\":33}"}',
 				'sections_order'              => '{"hestia_features":20,"hestia_about":10}',
+				'hestia_font_subsets'         => array( 'latin', 'latin-ext' ),
+				'hestia_general_layout'       => 1,
 			)
 		);
 		$this->activate( 'hestia', 'hestia' );
@@ -162,7 +179,10 @@ class Test_Theme_Settings extends WP_UnitTestCase {
 		$this->assertSame( 6, $values['hestia_blog_items'] );
 		$this->assertSame( 'sidebar-right', $values['hestia_page_sidebar_layout'] );
 		$this->assertSame( array( 'desktop' => 42, 'mobile' => 18 ), $values['hestia_big_title_fs'] );
+		$this->assertSame( array( 'desktop' => array( 'desktop_vertical' => 15, 'desktop_horizontal' => 33 ) ), $values['hestia_button_padding_dimensions'] );
 		$this->assertSame( array( 'hestia_features' => 20, 'hestia_about' => 10 ), $values['sections_order'] );
+		$this->assertSame( array( 'latin', 'latin-ext' ), $values['hestia_font_subsets'] );
+		$this->assertSame( 1, $values['hestia_general_layout'] );
 		$this->assertSame( array(), $settings['theme_settings']['text_settings'] );
 	}
 
@@ -191,27 +211,30 @@ class Test_Theme_Settings extends WP_UnitTestCase {
 	}
 
 	public function test_a_listed_name_that_holds_text_does_not_show_it() {
-		update_option(
-			'theme_mods_hestia',
-			array(
-				'hestia_big_title_hide'     => 'Call me on 555 0100',
-				'hestia_big_title_fs'       => '{"desktop":"<b>Sale ends Friday</b>"}',
-				'hestia_top_bar_text_color' => 'see jane@example.com',
-				'hestia_blog_items'         => '{"a":"{\\"b\\":\\"Sale ends Friday\\"}"}',
-				'hestia_shop_items'         => array( 'Call 555 0100' => 1 ),
-				'hestia_portfolio_items'    => range( 1, 51 ),
-			)
+		$mods = array(
+			'hestia_big_title_hide'            => 'Alice',
+			'hestia_top_bar_text_color'        => 'alice',
+			'hestia_blog_items'                => 'Alice',
+			'hestia_big_title_fs'              => '{"Alice":42}',
+			'hestia_shop_items'                => '{"desktop":"Alice"}',
+			'hestia_button_padding_dimensions' => '{"desktop":"{\\"desktop_vertical\\":\\"{\\\\\\"desktop\\\\\\":1}\\"}"}',
+			'hestia_portfolio_items'           => array_fill_keys( array_map( 'strval', range( 1, 51 ) ), 1 ),
+			'hestia_page_sidebar_layout'       => 'Call Alice on 555 0100',
+			'hestia_font_subsets'              => array( 'Alice Smith' ),
+			'sections_order'                   => '{"Alice Smith":1}',
+			'hestia_blog_sidebar_layout'       => range( 1, 51 ),
 		);
+		update_option( 'theme_mods_hestia', $mods );
 		$this->activate( 'hestia', 'hestia' );
 
 		$settings = $this->settings( 'hestia' );
 
 		$this->assertSame( array(), $settings['theme_settings']['values'] );
-		$this->assertSame( array( 'length' => 19 ), $settings['theme_settings']['text_settings']['hestia_big_title_hide'] );
-		$json = wp_json_encode( $settings );
-		$this->assertStringNotContainsString( '555', $json );
-		$this->assertStringNotContainsString( 'Sale ends', $json );
-		$this->assertStringNotContainsString( 'jane@', $json );
+		$names = array_keys( $mods );
+		sort( $names );
+		$this->assertSame( $names, array_keys( $settings['theme_settings']['text_settings'] ) );
+		$this->assertSame( array( 'length' => 5 ), $settings['theme_settings']['text_settings']['hestia_big_title_hide'] );
+		$this->assertStringNotContainsStringIgnoringCase( 'alice', wp_json_encode( $settings['theme_settings'] ) );
 	}
 
 	public function test_hestia_contact_people_and_markup_settings_are_named_only() {
@@ -239,7 +262,9 @@ class Test_Theme_Settings extends WP_UnitTestCase {
 	}
 
 	public function test_the_lists_are_capped() {
-		$mods = array();
+		global $wpdb;
+		$stored_before = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE 'theme\\_mods\\_%'" );
+		$mods          = array();
 		for ( $i = 0; $i <= TI_Parrot_Theme_Settings::MAX_VALUES; $i++ ) {
 			$mods[ sprintf( 'hestia_s%03d_hide', $i ) ] = true;
 		}
@@ -249,11 +274,11 @@ class Test_Theme_Settings extends WP_UnitTestCase {
 		for ( $i = 0; $i <= TI_Parrot_Theme_Settings::MAX_LOCATIONS; $i++ ) {
 			$mods['nav_menu_locations'][ 'location-' . $i ] = 0;
 		}
-		update_option( 'theme_mods_hestia', $mods );
+		update_option( 'theme_mods_zz-top', $mods );
 		for ( $i = 0; $i <= TI_Parrot_Theme_Settings::MAX_SETS; $i++ ) {
-			update_option( sprintf( 'theme_mods_zz-other-%02d', $i ), array( 'a' => 1 ) );
+			update_option( sprintf( 'theme_mods_other-%02d', $i ), array( 'a' => 1 ) );
 		}
-		$this->activate( 'hestia', 'hestia' );
+		$this->activate( 'zz-top', 'hestia' );
 
 		$settings = $this->settings( 'hestia' );
 		$theme    = $settings['theme_settings'];
@@ -262,7 +287,11 @@ class Test_Theme_Settings extends WP_UnitTestCase {
 		// the switch that did not fit comes first; the rest is cut at the cap
 		$this->assertCount( TI_Parrot_Theme_Settings::MAX_VALUES, $theme['text_settings'] );
 		$this->assertSame( 'hestia_s300_hide', key( $theme['text_settings'] ) );
+		// the active set is kept, whatever its place in the alphabet
 		$this->assertCount( TI_Parrot_Theme_Settings::MAX_SETS, $theme['stored_sets'] );
+		$this->assertSame( 'zz-top', $theme['stored_sets'][0]['stylesheet'] );
+		$this->assertTrue( $theme['stored_sets'][0]['active'] );
+		$this->assertSame( $stored_before + TI_Parrot_Theme_Settings::MAX_SETS + 2, $theme['stored_sets_total'] );
 		$this->assertCount( TI_Parrot_Theme_Settings::MAX_LOCATIONS, $theme['menu_locations'] );
 	}
 
