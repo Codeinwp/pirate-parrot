@@ -40,19 +40,11 @@ class Test_Site_Editor extends WP_UnitTestCase {
 	public function tear_down() {
 		global $wp_theme_directories;
 		$wp_theme_directories = array_values( array_diff( (array) $wp_theme_directories, array( $this->root ) ) );
-		foreach ( glob( $this->root . '/*/templates/*' ) as $file ) {
-			unlink( $file );
+		foreach ( array( '/*/*/*', '/*/*', '/*', '' ) as $level ) {
+			foreach ( glob( $this->root . $level ) as $path ) {
+				is_dir( $path ) ? rmdir( $path ) : unlink( $path );
+			}
 		}
-		foreach ( glob( $this->root . '/*/templates' ) as $folder ) {
-			rmdir( $folder );
-		}
-		foreach ( glob( $this->root . '/*/*' ) as $file ) {
-			unlink( $file );
-		}
-		foreach ( glob( $this->root . '/*' ) as $folder ) {
-			rmdir( $folder );
-		}
-		rmdir( $this->root );
 		wp_clean_themes_cache();
 		search_theme_directories( true );
 		parent::tear_down();
@@ -64,7 +56,11 @@ class Test_Site_Editor extends WP_UnitTestCase {
 		file_put_contents( $this->root . '/' . $folder . '/index.php', "<?php\n" );
 		if ( $block_theme ) {
 			mkdir( $this->root . '/' . $folder . '/templates' );
-			file_put_contents( $this->root . '/' . $folder . '/templates/index.html', '<!-- wp:post-content /-->' );
+			mkdir( $this->root . '/' . $folder . '/parts' );
+			mkdir( $this->root . '/' . $folder . '/templates/sub' );
+			foreach ( array( 'templates/index', 'templates/template-plain', 'parts/footer' ) as $file ) {
+				file_put_contents( $this->root . '/' . $folder . '/' . $file . '.html', '<!-- wp:post-content /-->' );
+			}
 		}
 	}
 
@@ -100,9 +96,9 @@ class Test_Site_Editor extends WP_UnitTestCase {
 		return $id;
 	}
 
-	private function entry( $entries, $slug ) {
+	private function entry( $entries, $id ) {
 		foreach ( $entries as $entry ) {
-			if ( $slug === $entry['slug'] ) {
+			if ( $id === $entry['id'] ) {
 				return $entry;
 			}
 		}
@@ -136,7 +132,7 @@ class Test_Site_Editor extends WP_UnitTestCase {
 		wp_delete_post( $deleted, true );
 		$menu = $this->save(
 			'wp_navigation',
-			'main-menu',
+			'',
 			'<!-- wp:navigation-link {"label":"Private label","type":"page","id":' . $page . ',"url":"https://example.org/private-page","kind":"post-type"} /-->'
 			. '<!-- wp:navigation-submenu {"label":"Shop","type":"page","id":' . $deleted . ',"kind":"post-type"} -->'
 			. '<!-- wp:navigation-link {"label":"Out","url":"https://elsewhere.example/x","kind":"custom","id":' . $page . '} /-->'
@@ -159,9 +155,11 @@ class Test_Site_Editor extends WP_UnitTestCase {
 		wp_update_post( array( 'ID' => $id, 'post_content' => get_post( $id )->post_content . '<!-- wp:spacer /-->' ) );
 
 		$editor   = $this->site_editor();
-		$template = $this->entry( $editor['templates'], 'front-page' );
+		$template = $this->entry( $editor['templates'], $id );
 
-		$this->assertSame( $id, $template['id'] );
+		$this->assertSame( 'front-page', $template['slug'] );
+		// WordPress names this template; the theme ships no file for it
+		$this->assertFalse( $template['in_theme'] );
 		$this->assertSame( 'publish', $template['status'] );
 		$this->assertSame( gmdate( 'c', strtotime( get_post( $id )->post_modified_gmt . ' UTC' ) ), $template['modified'] );
 		$this->assertSame( 1, $template['revisions'] );
@@ -199,9 +197,12 @@ class Test_Site_Editor extends WP_UnitTestCase {
 			),
 			$editor['navigation_menus'][0]['blocks']
 		);
-		$this->assertSame( 'main-menu', $editor['navigation_menus'][0]['slug'] );
+		// a menu is named by its owner: it is listed by id
+		$this->assertSame( $menu, $editor['navigation_menus'][0]['id'] );
+		$this->assertArrayNotHasKey( 'slug', $editor['navigation_menus'][0] );
+		$this->assertArrayNotHasKey( 'in_theme', $editor['navigation_menus'][0] );
 		$json = wp_json_encode( $editor );
-		foreach ( array( 'Private', 'example', 'fafafa', 'private-', 'not a slug' ) as $private ) {
+		foreach ( array( 'Private', 'private', 'example', 'fafafa', 'not a slug' ) as $private ) {
 			$this->assertStringNotContainsString( $private, $json );
 		}
 	}
@@ -209,24 +210,28 @@ class Test_Site_Editor extends WP_UnitTestCase {
 	public function test_only_what_was_saved_for_the_active_theme_folder_is_listed() {
 		switch_theme( 'neve-fse-child' );
 		$this->save( 'wp_template', 'single', '<!-- wp:post-content /-->', 'neve-fse' );
-		$this->save( 'wp_template', 'page', '<!-- wp:post-content /-->', 'neve-fse-child', 'draft' );
+		$draft = $this->save( 'wp_template', 'page', '<!-- wp:post-content /-->', 'neve-fse-child', 'draft' );
 		$this->save( 'wp_template', 'archive', '<!-- wp:post-content /-->', 'neve-fse-child', 'trash' );
-		$part = $this->save( 'wp_template_part', 'footer', '<!-- wp:site-title /-->', 'neve-fse-child' );
-		wp_set_object_terms( $part, 'footer', 'wp_template_part_area' );
+		$footer = $this->save( 'wp_template_part', 'footer', '<!-- wp:site-title /-->', 'neve-fse-child' );
+		wp_set_object_terms( $footer, 'footer', 'wp_template_part_area' );
 		$this->save( 'wp_template_part', 'header', '<!-- wp:site-title /-->', 'neve-fse' );
-		$this->save( 'wp_template_part', 'sidebar', '<!-- wp:site-title /-->', 'neve-fse-child' );
-		$this->save( 'wp_template', 'search', '<!-- wp:post-content /-->', 'neve-fse-child' );
+		$own    = $this->save( 'wp_template_part', 'promo-for-private-client', '<!-- wp:site-title /-->', 'neve-fse-child' );
+		$search = $this->save( 'wp_template', 'search', '<!-- wp:post-content /-->', 'neve-fse-child' );
 
 		// a child theme answers under the slug of its parent
 		$editor = $this->site_editor();
 
 		$this->assertSame( array( 'stylesheet' => 'neve-fse-child', 'template' => 'neve-fse', 'child_theme' => true ), $editor['theme'] );
-		$templates = wp_list_pluck( $editor['templates'], 'status', 'slug' );
+		$templates = wp_list_pluck( $editor['templates'], 'status', 'id' );
 		ksort( $templates );
-		$this->assertSame( array( 'page' => 'draft', 'search' => 'publish' ), $templates );
-		$parts = wp_list_pluck( $editor['template_parts'], 'area', 'slug' );
-		ksort( $parts );
-		$this->assertSame( array( 'footer' => 'footer', 'sidebar' => '' ), $parts );
+		$this->assertSame( array( $draft => 'draft', $search => 'publish' ), $templates );
+		// a file of the parent theme counts: the saved part overrides it
+		$part = $this->entry( $editor['template_parts'], $footer );
+		$this->assertSame( array( 'footer', true, 'footer' ), array( $part['slug'], $part['in_theme'], $part['area'] ) );
+		// a part the site owner created is listed without the name they gave it
+		$part = $this->entry( $editor['template_parts'], $own );
+		$this->assertSame( array( '', false, '' ), array( $part['slug'], $part['in_theme'], $part['area'] ) );
+		$this->assertCount( 2, $editor['template_parts'] );
 		$this->assertSame(
 			array(
 				array( 'stylesheet' => 'neve-fse-child', 'entries' => 3 ),
@@ -234,21 +239,41 @@ class Test_Site_Editor extends WP_UnitTestCase {
 			),
 			$editor['saved_for_themes']
 		);
+		$this->assertStringNotContainsString( 'private', wp_json_encode( $editor ) );
 	}
 
-	public function test_global_styles_report_whether_they_were_saved() {
+	public function test_revisions_are_counted_when_the_site_no_longer_keeps_them() {
 		switch_theme( 'neve-fse' );
-		$this->save( 'wp_global_styles', 'wp-global-styles-other', '{"version":3}', 'other-blocks' );
-		$this->assertSame( array( 'saved' => false, 'modified' => null, 'revisions' => 0 ), $this->site_editor()['global_styles'] );
-
-		$id = $this->save( 'wp_global_styles', 'wp-global-styles-neve-fse', '{"version":3,"styles":{"color":{"background":"#123456"}}}' );
+		$id = $this->save( 'wp_template', 'single', '<!-- wp:post-content /-->' );
+		wp_update_post( array( 'ID' => $id, 'post_content' => '<!-- wp:post-title /-->' ) );
+		wp_update_post( array( 'ID' => $id, 'post_content' => '<!-- wp:post-date /-->' ) );
+		$other = $this->save( 'wp_template', 'page', '<!-- wp:post-content /-->' );
+		wp_update_post( array( 'ID' => $other, 'post_content' => '<!-- wp:post-title /-->' ) );
+		add_filter( 'wp_revisions_to_keep', '__return_zero' );
 
 		$editor = $this->site_editor();
 
-		$this->assertSame(
-			array( 'saved' => true, 'modified' => gmdate( 'c', strtotime( get_post( $id )->post_modified_gmt . ' UTC' ) ), 'revisions' => 0 ),
-			$editor['global_styles']
-		);
+		$this->assertSame( 2, $this->entry( $editor['templates'], $id )['revisions'] );
+		$this->assertSame( 1, $this->entry( $editor['templates'], $other )['revisions'] );
+	}
+
+	public function test_global_styles_report_whether_they_change_the_site() {
+		switch_theme( 'neve-fse' );
+		$this->save( 'wp_global_styles', 'wp-global-styles-other', '{"version":3,"styles":{"color":{"text":"#111111"}}}', 'other-blocks' );
+		$this->assertSame( array( 'customized' => false, 'modified' => null, 'revisions' => 0 ), $this->site_editor()['global_styles'] );
+
+		// what WordPress stores when the Site Editor is opened
+		$id       = $this->save( 'wp_global_styles', 'wp-global-styles-neve-fse', '{"version":3,"isGlobalStylesUserThemeJSON":true}' );
+		$modified = gmdate( 'c', strtotime( get_post( $id )->post_modified_gmt . ' UTC' ) );
+		$this->assertSame( array( 'customized' => false, 'modified' => $modified, 'revisions' => 0 ), $this->site_editor()['global_styles'] );
+
+		wp_update_post( array( 'ID' => $id, 'post_content' => '{"version":3,"isGlobalStylesUserThemeJSON":true,"styles":{"color":{"background":"#123456"}}}' ) );
+		$editor = $this->site_editor();
+		$this->assertTrue( $editor['global_styles']['customized'] );
+		$this->assertSame( 1, $editor['global_styles']['revisions'] );
+
+		wp_update_post( array( 'ID' => $id, 'post_content' => '{"version":3,"settings":{"layout":{"contentSize":"900px"}}}' ) );
+		$this->assertTrue( $this->site_editor()['global_styles']['customized'] );
 		$this->assertStringNotContainsString( '123456', wp_json_encode( $editor ) );
 	}
 
@@ -272,21 +297,34 @@ class Test_Site_Editor extends WP_UnitTestCase {
 			$this->site_editor()['front_page']
 		);
 
-		update_post_meta( $front, '_wp_page_template', 'Private text, not a template' );
-		$this->assertSame( '', $this->site_editor()['front_page']['page_on_front_template'] );
+		$expected = array(
+			'Private text, not a template'        => '',
+			'default'                             => 'default',
+			'front-page'                          => 'front-page',
+			// a template the site owner created and named
+			'wp-custom-template-for-private-club' => 'custom',
+			// a path is not looked up in the theme's files
+			'sub/../index'                        => 'custom',
+		);
+		foreach ( $expected as $stored => $shown ) {
+			update_post_meta( $front, '_wp_page_template', $stored );
+			$this->assertSame( $shown, $this->site_editor()['front_page']['page_on_front_template'] );
+		}
 	}
 
 	public function test_long_and_deep_templates_and_long_lists_are_cut() {
 		switch_theme( 'neve-fse' );
-		$this->save( 'wp_template', 'long', str_repeat( '<!-- wp:spacer /-->', TI_Parrot_Site_Editor::MAX_BLOCKS + 1 ) );
-		$this->save( 'wp_template', 'exact', str_repeat( '<!-- wp:spacer /-->', TI_Parrot_Site_Editor::MAX_BLOCKS ) );
+		$long   = $this->save( 'wp_template', 'long', str_repeat( '<!-- wp:spacer /-->', TI_Parrot_Site_Editor::MAX_BLOCKS + 1 ) );
+		$exact  = $this->save( 'wp_template', 'exact', str_repeat( '<!-- wp:spacer /-->', TI_Parrot_Site_Editor::MAX_BLOCKS ) );
 		$levels = TI_Parrot_Site_Editor::MAX_DEPTH + 2;
-		$this->save( 'wp_template', 'deep', str_repeat( '<!-- wp:group --><div>', $levels ) . str_repeat( '</div><!-- /wp:group -->', $levels ) );
+		$deep   = $this->save( 'wp_template', 'deep', str_repeat( '<!-- wp:group --><div>', $levels ) . str_repeat( '</div><!-- /wp:group -->', $levels ) );
+		$edge   = $this->save( 'wp_template', 'edge', str_repeat( '<!-- wp:group --><div>', $levels - 1 ) . str_repeat( '</div><!-- /wp:group -->', $levels - 1 ) );
 
 		$editor = $this->site_editor();
-		$long   = $this->entry( $editor['templates'], 'long' );
-		$exact  = $this->entry( $editor['templates'], 'exact' );
-		$deep   = $this->entry( $editor['templates'], 'deep' );
+		$long   = $this->entry( $editor['templates'], $long );
+		$exact  = $this->entry( $editor['templates'], $exact );
+		$deep   = $this->entry( $editor['templates'], $deep );
+		$edge   = $this->entry( $editor['templates'], $edge );
 
 		$this->assertCount( TI_Parrot_Site_Editor::MAX_BLOCKS, $long['blocks'] );
 		$this->assertFalse( $long['blocks_complete'] );
@@ -299,11 +337,39 @@ class Test_Site_Editor extends WP_UnitTestCase {
 			$depth++;
 		}
 		$this->assertSame( TI_Parrot_Site_Editor::MAX_DEPTH, $depth );
+		$this->assertFalse( $deep['blocks_complete'] );
+		$this->assertTrue( $edge['blocks_complete'] );
 
 		for ( $i = 0; $i < TI_Parrot_Site_Editor::MAX_POSTS; $i++ ) {
 			$this->save( 'wp_template', 'extra-' . $i, '' );
 		}
 		$this->assertCount( TI_Parrot_Site_Editor::MAX_POSTS, $this->site_editor()['templates'] );
+	}
+
+	public function test_a_site_full_of_saved_entries_still_fits_the_section() {
+		switch_theme( 'neve-fse' );
+		$link = '<!-- wp:navigation-link {"label":"Private","kind":"post-type","type":"page","id":1} /-->';
+		for ( $i = 0; $i < TI_Parrot_Site_Editor::MAX_POSTS; $i++ ) {
+			$this->save( 'wp_template', 'template-' . $i, str_repeat( '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->', TI_Parrot_Site_Editor::MAX_BLOCKS ) );
+			$this->save( 'wp_template_part', 'part-' . $i, str_repeat( '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->', TI_Parrot_Site_Editor::MAX_BLOCKS ) );
+			$this->save( 'wp_navigation', 'menu-' . $i, str_repeat( $link, TI_Parrot_Site_Editor::MAX_BLOCKS ), '' );
+		}
+
+		$response = $this->request( '/products/neve-fse' );
+		$editor   = $this->site_editor();
+
+		$this->assertLessThan( TI_Parrot_Agent_API::MAX_SECTION_BYTES, strlen( wp_json_encode( $response->get_data() ) ) );
+		$listed = 0;
+		$cut    = 0;
+		foreach ( array( 'templates', 'template_parts', 'navigation_menus' ) as $list ) {
+			$this->assertCount( TI_Parrot_Site_Editor::MAX_POSTS, $editor[ $list ] );
+			foreach ( $editor[ $list ] as $entry ) {
+				$listed += count( $entry['blocks'] );
+				$cut    += $entry['blocks_complete'] ? 0 : 1;
+			}
+		}
+		$this->assertSame( TI_Parrot_Site_Editor::MAX_BLOCKS_TOTAL, $listed );
+		$this->assertSame( 3 * TI_Parrot_Site_Editor::MAX_POSTS - TI_Parrot_Site_Editor::MAX_BLOCKS_TOTAL / TI_Parrot_Site_Editor::MAX_BLOCKS, $cut );
 	}
 
 	public function test_nothing_in_a_full_answer_is_blanked_by_the_redaction() {
