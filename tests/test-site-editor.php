@@ -58,7 +58,9 @@ class Test_Site_Editor extends WP_UnitTestCase {
 			mkdir( $this->root . '/' . $folder . '/templates' );
 			mkdir( $this->root . '/' . $folder . '/parts' );
 			mkdir( $this->root . '/' . $folder . '/templates/sub' );
-			foreach ( array( 'templates/index', 'templates/template-plain', 'parts/footer' ) as $file ) {
+			mkdir( $this->root . '/' . $folder . '/block-template-parts' );
+			mkdir( $this->root . '/' . $folder . '/block-templates' );
+			foreach ( array( 'templates/index', 'templates/template-plain', 'parts/footer', 'parts/header_s1', 'block-template-parts/old-sidebar', 'block-templates/old-landing' ) as $file ) {
 				file_put_contents( $this->root . '/' . $folder . '/' . $file . '.html', '<!-- wp:post-content /-->' );
 			}
 		}
@@ -143,6 +145,9 @@ class Test_Site_Editor extends WP_UnitTestCase {
 			'wp_template',
 			'front-page',
 			'<!-- wp:template-part {"slug":"header_s1","tagName":"header","theme":"neve-fse"} /-->' . "\n\n"
+			. '<!-- wp:template-part {"slug":"promo-for-private-client","theme":"neve-fse"} /-->'
+			. '<!-- wp:template-part {"slug":"old-sidebar"} /-->'
+			. '<!-- wp:template-part {"slug":["private"]} /-->'
 			. '<!-- wp:group {"style":{"color":{"background":"#fafafa"}},"className":"private-class","slug":"private-anchor"} --><div class="wp-block-group">'
 			. '<!-- wp:pattern {"slug":"neve-fse/hero"} /-->'
 			. '<!-- wp:heading --><h2>Private heading text</h2><!-- /wp:heading -->'
@@ -167,7 +172,12 @@ class Test_Site_Editor extends WP_UnitTestCase {
 		$this->assertArrayNotHasKey( 'area', $template );
 		$this->assertSame(
 			array(
-				array( 'block' => 'core/template-part', 'slug' => 'header_s1' ),
+				array( 'block' => 'core/template-part', 'in_theme' => true, 'slug' => 'header_s1' ),
+				// a part the site owner created: the name they gave it is not returned
+				array( 'block' => 'core/template-part', 'in_theme' => false, 'slug' => '' ),
+				// a part in the folder block themes had before WordPress 5.9
+				array( 'block' => 'core/template-part', 'in_theme' => true, 'slug' => 'old-sidebar' ),
+				array( 'block' => 'core/template-part', 'in_theme' => false, 'slug' => '' ),
 				array(
 					'block' => 'core/group',
 					'inner' => array(
@@ -298,11 +308,15 @@ class Test_Site_Editor extends WP_UnitTestCase {
 		);
 
 		$expected = array(
-			'Private text, not a template'        => '',
+			''                                    => '',
+			'Private text, not a template'        => 'custom',
 			'default'                             => 'default',
+			'template-plain'                      => 'template-plain',
+			'old-landing'                         => 'old-landing',
 			'front-page'                          => 'front-page',
 			// a template the site owner created and named
 			'wp-custom-template-for-private-club' => 'custom',
+			'wp-custom-template-' . str_repeat( 'a', 120 ) => 'custom',
 			// a path is not looked up in the theme's files
 			'sub/../index'                        => 'custom',
 		);

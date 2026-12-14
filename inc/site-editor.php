@@ -172,18 +172,22 @@ class TI_Parrot_Site_Editor {
 
 	/**
 	 * @param string $folder templates or parts.
-	 * @param string $slug   Template or part slug.
+	 * @param mixed  $slug   Template or part slug.
 	 *
 	 * @return bool Whether the active theme, or its parent, ships a file for it.
 	 */
 	static function in_theme( $folder, $slug ) {
 		// a file name, never a path
-		if ( ! preg_match( '/^[a-z0-9_-]+$/i', $slug ) ) {
+		if ( ! is_string( $slug ) || ! preg_match( '/^[a-z0-9_-]+$/i', $slug ) ) {
 			return false;
 		}
+		// WordPress also reads the folder names block themes had before 5.9
+		$folders = 'templates' === $folder ? array( 'templates', 'block-templates' ) : array( 'parts', 'block-template-parts' );
 		foreach ( array_unique( array( get_stylesheet_directory(), get_template_directory() ) ) as $theme ) {
-			if ( is_file( $theme . '/' . $folder . '/' . $slug . '.html' ) ) {
-				return true;
+			foreach ( $folders as $name ) {
+				if ( is_file( $theme . '/' . $name . '/' . $slug . '.html' ) ) {
+					return true;
+				}
 			}
 		}
 
@@ -247,7 +251,12 @@ class TI_Parrot_Site_Editor {
 	 */
 	static function references( $name, $attrs ) {
 		$references = array();
-		if ( in_array( $name, array( 'core/template-part', 'core/pattern' ), true ) && isset( $attrs['slug'] ) ) {
+		if ( 'core/template-part' === $name && isset( $attrs['slug'] ) ) {
+			// a part the site owner created carries the name they gave it
+			$references['in_theme'] = self::in_theme( 'parts', $attrs['slug'] );
+			$references['slug']     = $references['in_theme'] ? $attrs['slug'] : '';
+		}
+		if ( 'core/pattern' === $name && isset( $attrs['slug'] ) ) {
 			$references['slug'] = self::identifier( $attrs['slug'] );
 		}
 		if ( in_array( $name, array( 'core/navigation', 'core/block' ), true ) && isset( $attrs['ref'] ) ) {
@@ -310,8 +319,8 @@ class TI_Parrot_Site_Editor {
 			'show_on_front'          => 'page' === get_option( 'show_on_front' ) ? 'page' : 'posts',
 			'page_on_front'          => $front,
 			'page_on_front_status'   => self::page_status( $front ),
-			// the template chosen for that page in the editor: its slug,
-			// "custom" for one the site owner created, empty or "default" for none
+			// the template chosen for that page in the editor: its slug when the
+			// theme or WordPress names it, "custom" for any other, empty or "default" for none
 			'page_on_front_template' => self::page_template( get_post_meta( $front, '_wp_page_template', true ) ),
 			'page_for_posts'         => $posts,
 			'page_for_posts_status'  => self::page_status( $posts ),
@@ -324,8 +333,10 @@ class TI_Parrot_Site_Editor {
 	 * @return string
 	 */
 	static function page_template( $slug ) {
-		$slug = self::identifier( $slug );
-		if ( '' === $slug || 'default' === $slug || self::in_theme( 'templates', $slug ) || self::is_core_template( $slug ) ) {
+		if ( ! is_string( $slug ) || '' === $slug ) {
+			return '';
+		}
+		if ( 'default' === $slug || self::in_theme( 'templates', $slug ) || self::is_core_template( $slug ) ) {
 			return $slug;
 		}
 
