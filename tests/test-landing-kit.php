@@ -100,7 +100,8 @@ class Test_Landing_Kit extends WP_UnitTestCase {
 
 	public function test_site_with_many_long_mappings_still_answers() {
 		$this->install();
-		$long     = str_repeat( 'x', 300 );
+		// two bytes a letter, six once encoded: a count of mappings alone does not bound the size
+		$long     = str_repeat( 'я', 300 );
 		$mappings = array();
 		for ( $i = 0; $i < TI_Parrot_Landing_Kit::MAX_MAPPINGS; $i++ ) {
 			$mappings[ 'm' . $i ] = array( 'action' => $long, 'resource_type' => 'single-' . $long, 'url_path' => $long, 'language' => $long, 'p' => '0', 'map_edd_pages' => 'yes', 'map_woo_pages' => 'yes', 'map_sub_pages' => 'yes', 'do_pagination' => 'yes' );
@@ -111,15 +112,13 @@ class Test_Landing_Kit extends WP_UnitTestCase {
 
 		$data    = $this->product();
 		$domains = $data['records']['domains'];
-		$listed  = 0;
 		foreach ( $domains as $domain ) {
-			$listed += count( $domain['mappings'] );
 			$this->assertSame( TI_Parrot_Landing_Kit::MAX_MAPPINGS, $domain['mapping_count'] );
 		}
 
-		$this->assertSame( TI_Parrot_Landing_Kit::MAX_SECTION_MAPPINGS, $listed );
 		$this->assertCount( TI_Parrot_Landing_Kit::MAX_MAPPINGS, $domains[0]['mappings'] );
 		$this->assertSame( array(), $domains[ TI_Parrot_Landing_Kit::MAX_DOMAINS - 1 ]['mappings'] );
+		$this->assertLessThanOrEqual( TI_Parrot_Landing_Kit::MAX_MAPPING_BYTES, strlen( wp_json_encode( wp_list_pluck( $domains, 'mappings' ) ) ) - 2 * count( $domains ) );
 		$this->assertLessThan( 200000, strlen( wp_json_encode( $data ) ) );
 	}
 

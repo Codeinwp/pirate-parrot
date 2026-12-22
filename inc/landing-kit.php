@@ -32,8 +32,9 @@ class TI_Parrot_Landing_Kit {
 
 	const MAX_MAPPINGS = 30;
 
-	// across all domains, so that the section stays under the response cap
-	const MAX_SECTION_MAPPINGS = 200;
+	// of encoded mappings across all domains, so that the section stays
+	// under the response cap whatever the mappings hold
+	const MAX_MAPPING_BYTES = 120000;
 
 	const MAX_STORE_PAGES = 20;
 
@@ -77,10 +78,10 @@ class TI_Parrot_Landing_Kit {
 		}
 
 		$domains = array();
-		$budget  = self::MAX_SECTION_MAPPINGS;
+		$bytes   = self::MAX_MAPPING_BYTES;
 		foreach ( $posts as $post ) {
-			$domain    = self::domain( $post, isset( $served[ $post->ID ] ), min( self::MAX_MAPPINGS, $budget ) );
-			$budget   -= count( $domain['mappings'] );
+			$domain    = self::domain( $post, isset( $served[ $post->ID ] ), $bytes );
+			$bytes    -= strlen( wp_json_encode( $domain['mappings'] ) );
 			$domains[] = $domain;
 		}
 
@@ -93,16 +94,16 @@ class TI_Parrot_Landing_Kit {
 	}
 
 	/**
-	 * One mapped domain. `mapping_count` is the full count, so a list cut
-	 * at the limit shows as shorter than it.
+	 * One mapped domain. `mapping_count` is the full count, so a cut list
+	 * shows as shorter than it.
 	 *
 	 * @param WP_Post $post   The `mapped-domain` post.
 	 * @param bool    $served Whether the plugin's request lookup holds it.
-	 * @param int     $limit  How many mappings to list.
+	 * @param int     $bytes  How many bytes of encoded mappings the section has left.
 	 *
 	 * @return array<string, mixed>
 	 */
-	static function domain( $post, $served, $limit ) {
+	static function domain( $post, $served, $bytes ) {
 		$config   = json_decode( $post->post_content, true );
 		$readable = is_array( $config );
 		$settings = $readable && isset( $config['settings'] ) && is_array( $config['settings'] ) ? $config['settings'] : array();
@@ -136,8 +137,8 @@ class TI_Parrot_Landing_Kit {
 
 		$last = count( $mappings ) - 1;
 		foreach ( $mappings as $position => $mapping ) {
-			// past the limit only the fallback is kept: it decides every unmatched path
-			if ( ! is_array( $mapping ) || $limit < 1 || ( $position >= $limit - 1 && $position !== $last ) ) {
+			// past the count limit only the fallback is listed: it decides every unmatched path
+			if ( ! is_array( $mapping ) || ( $position >= self::MAX_MAPPINGS - 1 && $position !== $last ) ) {
 				continue;
 			}
 			$role = 'path';
@@ -146,7 +147,12 @@ class TI_Parrot_Landing_Kit {
 			} elseif ( $last === $position ) {
 				$role = 'fallback';
 			}
-			$domain['mappings'][] = self::mapping( $mapping, $role );
+			$record = self::mapping( $mapping, $role );
+			$bytes -= strlen( wp_json_encode( $record ) );
+			if ( $bytes < 0 ) {
+				break;
+			}
+			$domain['mappings'][] = $record;
 		}
 
 		return $domain;
