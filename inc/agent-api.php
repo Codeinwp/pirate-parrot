@@ -306,6 +306,12 @@ class TI_Parrot_Agent_API {
 		if ( null !== TI_Parrot_Site_Editor::slug() ) {
 			$sections[ TI_Parrot_Site_Editor::slug() ] = TI_Parrot_Site_Editor::label();
 		}
+		if ( TI_Parrot_Landing_Kit::is_installed() ) {
+			$sections[ TI_Parrot_Landing_Kit::SLUG ] = TI_Parrot_Landing_Kit::LABEL;
+		}
+		if ( TI_Parrot_Hyve::is_installed() ) {
+			$sections[ TI_Parrot_Hyve::SLUG ] = TI_Parrot_Hyve::LABEL;
+		}
 		foreach ( $this->get_providers() as $slug => $provider ) {
 			$sections[ $slug ] = $provider['label'];
 		}
@@ -334,8 +340,10 @@ class TI_Parrot_Agent_API {
 		$easy_mcp  = TI_Parrot_Easy_MCP::SLUG === $slug && TI_Parrot_Easy_MCP::is_installed();
 		$revive    = TI_Parrot_Revive_Social::SLUG === $slug && TI_Parrot_Revive_Social::is_installed();
 		$editor    = TI_Parrot_Site_Editor::slug() === $slug;
+		$domains   = TI_Parrot_Landing_Kit::SLUG === $slug && TI_Parrot_Landing_Kit::is_installed();
+		$hyve      = TI_Parrot_Hyve::SLUG === $slug && TI_Parrot_Hyve::is_installed();
 
-		if ( null === $settings && ! isset( $providers[ $slug ] ) && ! $easy_mcp && ! $revive && ! $editor ) {
+		if ( null === $settings && ! isset( $providers[ $slug ] ) && ! $easy_mcp && ! $revive && ! $editor && ! $domains && ! $hyve ) {
 			return new WP_Error( 'pp_unknown_section', __( 'No diagnostics available under this slug.', 'pirate-parrot' ), array( 'status' => 404 ) );
 		}
 
@@ -365,6 +373,16 @@ class TI_Parrot_Agent_API {
 		if ( $editor ) {
 			// the active block theme: what was saved in the Site Editor
 			$response['records'] = array( 'site_editor' => TI_Parrot_Site_Editor::collect() );
+		}
+
+		if ( $domains ) {
+			// the mapped domains, what each path shows, the store pages
+			$response['records'] = TI_Parrot_Landing_Kit::collect();
+		}
+
+		if ( $hyve ) {
+			// the answering service, the knowledge base counts, chat use
+			$response['records'] = TI_Parrot_Hyve::collect();
 		}
 
 		if ( isset( $providers[ $slug ] ) ) {

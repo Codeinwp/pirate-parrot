@@ -4,9 +4,10 @@
  * Plugin Name: Themeisle Support Parrot
  * Plugin URI: http://themeisle.com
  * Description: A Themeisle plugin that allows users to securely share WordPress access with developers for fast, efficient troubleshooting.
- * Version: 1.11.0
+ * Version: 1.12.0
  * Author: Themeisle
  * Author URI: http://themeisle.com
+ * Update URI: https://verti-utils.s3.amazonaws.com/pirate-parrot.json
  * License: GPLv2 or later
  */
 // @codingStandardsIgnoreStart
@@ -654,10 +655,14 @@ require_once trailingslashit( plugin_dir_path( __FILE__ ) ) . 'inc/easy-mcp.php'
 require_once trailingslashit( plugin_dir_path( __FILE__ ) ) . 'inc/scheduler.php';
 require_once trailingslashit( plugin_dir_path( __FILE__ ) ) . 'inc/revive-social.php';
 require_once trailingslashit( plugin_dir_path( __FILE__ ) ) . 'inc/site-editor.php';
+require_once trailingslashit( plugin_dir_path( __FILE__ ) ) . 'inc/landing-kit.php';
+require_once trailingslashit( plugin_dir_path( __FILE__ ) ) . 'inc/hyve.php';
+require_once trailingslashit( plugin_dir_path( __FILE__ ) ) . 'inc/updater.php';
 require_once trailingslashit( plugin_dir_path( __FILE__ ) ) . 'inc/php-error-log.php';
 require_once trailingslashit( plugin_dir_path( __FILE__ ) ) . 'inc/integrity.php';
 require_once trailingslashit( plugin_dir_path( __FILE__ ) ) . 'inc/child-theme.php';
 require_once trailingslashit( plugin_dir_path( __FILE__ ) ) . 'inc/agent-api.php';
 
+TI_Parrot_Updater::register();
 $ti_parrot = new TI_Parrot();
 new TI_Parrot_Agent_API( $ti_parrot );
