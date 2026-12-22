@@ -72,6 +72,6 @@ class TI_Parrot_Updater {
 			return null;
 		}
 
-		return preg_match( '/^\d+(\.\d+){1,3}$/', $file['version'] ) ? $file['version'] : null;
+		return preg_match( '/^\d+(\.\d+){1,3}\z/', $file['version'] ) ? $file['version'] : null;
 	}
 }

@@ -88,6 +88,7 @@ class Test_Updater extends WP_UnitTestCase {
 			'version not text'  => array( self::version_file( '{"version":912}' ) ),
 			'not a version'     => array( self::version_file( '{"version":"1.2.0\"><script>"}' ) ),
 			'pre-release label' => array( self::version_file( '{"version":"2.0.0-beta"}' ) ),
+			'ends in a newline' => array( self::version_file( '{"version":"9.4.1\\n"}' ) ),
 		);
 	}
 
