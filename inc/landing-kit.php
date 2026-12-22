@@ -34,7 +34,7 @@ class TI_Parrot_Landing_Kit {
 
 	// of encoded mappings across all domains, so that the section stays
 	// under the response cap whatever the mappings hold
-	const MAX_MAPPING_BYTES = 120000;
+	const MAX_MAPPING_BYTES = 90000;
 
 	const MAX_STORE_PAGES = 20;
 
@@ -251,7 +251,7 @@ class TI_Parrot_Landing_Kit {
 		return array(
 			'id'        => $id,
 			'post_type' => $post ? $post->post_type : null,
-			'slug'      => $post ? $post->post_name : null,
+			'slug'      => $post ? self::text( $post->post_name ) : null,
 			// `none` is the plugin's "shows nothing" choice, `missing` a deleted post
 			'status'    => $post ? $post->post_status : ( $id > 0 ? 'missing' : 'none' ),
 		);
@@ -274,7 +274,7 @@ class TI_Parrot_Landing_Kit {
 				if ( false === strpos( (string) $setting, 'page' ) || ! is_numeric( $page_id ) || (int) $page_id <= 0 ) {
 					continue;
 				}
-				$stores['edd'][] = array( 'setting' => self::text( $setting ) ) + self::page( (int) $page_id );
+				$stores['edd'][] = array( 'setting' => substr( self::text( $setting ), 0, self::MAX_NAME_LENGTH ) ) + self::page( (int) $page_id );
 			}
 		}
 

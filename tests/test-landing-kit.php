@@ -110,8 +110,11 @@ class Test_Landing_Kit extends WP_UnitTestCase {
 			$this->domain( $long . $i . '.example.test', $mappings, array( 'enforced_protocol' => $long ) );
 		}
 
+		update_option( 'edd_settings', array( 'purchase_page_' . $long => self::factory()->post->create( array( 'post_type' => 'page' ) ) ) );
+
 		$data    = $this->product();
 		$domains = $data['records']['domains'];
+		$this->assertSame( TI_Parrot_Landing_Kit::MAX_NAME_LENGTH, strlen( $data['records']['store_pages']['edd'][0]['setting'] ) );
 		foreach ( $domains as $domain ) {
 			$this->assertSame( TI_Parrot_Landing_Kit::MAX_MAPPINGS, $domain['mapping_count'] );
 		}
