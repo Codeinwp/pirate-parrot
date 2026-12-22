@@ -60,9 +60,67 @@ class Test_Landing_Kit extends WP_UnitTestCase {
 		update_option( 'wp_landing_kit_plugin_db_version', '1.5.4' );
 	}
 
-	public function test_section_is_absent_until_the_plugin_stores_something() {
+	/**
+	 * @return array<string, array{string}>
+	 */
+	public function stored_markers() {
+		return array(
+			'database version' => array( 'wp_landing_kit_plugin_db_version' ),
+			'domain lookup'    => array( 'wplk-map-domains' ),
+		);
+	}
+
+	/**
+	 * @dataProvider stored_markers
+	 */
+	public function test_section_appears_once_the_plugin_stores_something( $option ) {
 		$this->assertSame( 404, $this->request( '/products/wp-landing-kit' )->get_status() );
 		$this->assertNotContains( 'wp-landing-kit', wp_list_pluck( $this->request( '/products' )->get_data()['products'], 'slug' ) );
+
+		update_option( $option, 'wplk-map-domains' === $option ? array() : '1.5.4' );
+
+		$this->assertSame( 200, $this->request( '/products/wp-landing-kit' )->get_status() );
+		$this->assertContains( 'wp-landing-kit', wp_list_pluck( $this->request( '/products' )->get_data()['products'], 'slug' ) );
+	}
+
+	public function test_redirect_without_a_path_keeps_nothing_of_its_query() {
+		$this->install();
+		$this->domain(
+			'q.example.test',
+			array(
+				'm1' => array( 'action' => 'redirect', 'redirect_url' => '?campaign=SECRET-CAMPAIGN', 'redirect_status' => '301' ),
+			)
+		);
+
+		$data = $this->product();
+
+		$this->assertSame( '', $data['records']['domains'][0]['mappings'][0]['redirect_url'] );
+		$this->assertStringNotContainsString( 'SECRET-CAMPAIGN', wp_json_encode( $data ) );
+	}
+
+	public function test_site_with_many_long_mappings_still_answers() {
+		$this->install();
+		$long     = str_repeat( 'x', 300 );
+		$mappings = array();
+		for ( $i = 0; $i < TI_Parrot_Landing_Kit::MAX_MAPPINGS; $i++ ) {
+			$mappings[ 'm' . $i ] = array( 'action' => $long, 'resource_type' => 'single-' . $long, 'url_path' => $long, 'language' => $long, 'p' => '0', 'map_edd_pages' => 'yes', 'map_woo_pages' => 'yes', 'map_sub_pages' => 'yes', 'do_pagination' => 'yes' );
+		}
+		for ( $i = 0; $i < TI_Parrot_Landing_Kit::MAX_DOMAINS; $i++ ) {
+			$this->domain( $long . $i . '.example.test', $mappings, array( 'enforced_protocol' => $long ) );
+		}
+
+		$data    = $this->product();
+		$domains = $data['records']['domains'];
+		$listed  = 0;
+		foreach ( $domains as $domain ) {
+			$listed += count( $domain['mappings'] );
+			$this->assertSame( TI_Parrot_Landing_Kit::MAX_MAPPINGS, $domain['mapping_count'] );
+		}
+
+		$this->assertSame( TI_Parrot_Landing_Kit::MAX_SECTION_MAPPINGS, $listed );
+		$this->assertCount( TI_Parrot_Landing_Kit::MAX_MAPPINGS, $domains[0]['mappings'] );
+		$this->assertSame( array(), $domains[ TI_Parrot_Landing_Kit::MAX_DOMAINS - 1 ]['mappings'] );
+		$this->assertLessThan( 200000, strlen( wp_json_encode( $data ) ) );
 	}
 
 	public function test_domain_lists_what_each_path_shows_and_the_store_pages() {

@@ -58,9 +58,40 @@ class Test_Hyve extends WP_UnitTestCase {
 		}
 	}
 
-	public function test_section_is_absent_until_hyve_stores_something() {
+	/**
+	 * @return array<string, array{string}>
+	 */
+	public function stored_markers() {
+		return array(
+			'settings'         => array( 'hyve_settings' ),
+			'database version' => array( 'hyve_db_version' ),
+		);
+	}
+
+	/**
+	 * @dataProvider stored_markers
+	 */
+	public function test_section_appears_once_hyve_stores_something( $option ) {
+		global $wpdb;
+
 		$this->assertSame( 404, $this->request( '/products/hyve-lite' )->get_status() );
 		$this->assertNotContains( 'hyve-lite', wp_list_pluck( $this->request( '/products' )->get_data()['products'], 'slug' ) );
+
+		// Hyve stores the version of its table under the site's table prefix
+		update_option( 'hyve_db_version' === $option ? $wpdb->prefix . $option : $option, 'hyve_settings' === $option ? array() : '1.0.0' );
+
+		$this->assertSame( 200, $this->request( '/products/hyve-lite' )->get_status() );
+		$this->assertContains( 'hyve-lite', wp_list_pluck( $this->request( '/products' )->get_data()['products'], 'slug' ) );
+	}
+
+	public function test_saved_qdrant_account_that_hyve_stopped_using_is_not_the_store() {
+		update_option( 'hyve_settings', array( 'qdrant_api_key' => 'QDRANT-SECRET', 'qdrant_endpoint' => 'https://cluster-1234.qdrant.example' ) );
+		update_option( 'hyve_qdrant_status', 'inactive' );
+
+		$service = $this->product()['records']['service'];
+
+		$this->assertSame( 'set', $service['qdrant_account'] );
+		$this->assertSame( 'site_database', $service['knowledge_base_store'] );
 	}
 
 	public function test_self_hosted_site_reports_its_service_knowledge_base_and_chat() {
@@ -79,6 +110,7 @@ class Test_Hyve extends WP_UnitTestCase {
 				'assistant_id'               => 'asst_PRIVATE',
 			)
 		);
+		update_option( 'hyve_qdrant_status', 'active' );
 		update_option( 'hyve_open_ai_api_error', array( 'code' => 'invalid_api_key', 'message' => 'Incorrect API key provided: sk-OPEN****CRET', 'date' => '2026-12-18T08:00:00+00:00', 'provider' => 'OpenAI' ) );
 		update_option( 'hyve_license_data', (object) array( 'license' => 'valid', 'key' => 'HYVE-LICENCE-1234', 'plan' => 3 ) );
 		update_option( 'hyve_search_access_tokens', array( array( 'id' => 't1', 'token' => 'SEARCH-SECRET' ) ) );
@@ -108,6 +140,7 @@ class Test_Hyve extends WP_UnitTestCase {
 			array(
 				'mode'                      => 'self_hosted',
 				'openai_account'            => 'set',
+				'qdrant_account'            => 'set',
 				'knowledge_base_store'      => 'qdrant',
 				'saved_accounts_unreadable' => null,
 				'connect_site_registered'   => false,
@@ -158,7 +191,7 @@ class Test_Hyve extends WP_UnitTestCase {
 
 		$this->assertSame( 'hyve_connect', $service['mode'] );
 		$this->assertSame( 'not_set', $service['openai_account'] );
-		$this->assertSame( 'site_database', $service['knowledge_base_store'] );
+		$this->assertSame( 'hyve_connect', $service['knowledge_base_store'] );
 		$this->assertTrue( $service['connect_site_registered'] );
 		$this->assertSame( 2, $service['connect_deletes_waiting'] );
 		$this->assertSame( array( 'reachable' => true, 'chunks' => 480, 'state' => 'ready', 'storage_limit' => 500, 'storage_used' => 480 ), $service['connect_last_answer'] );

@@ -63,11 +63,18 @@ class TI_Parrot_Hyve {
 			$settings = array();
 		}
 
+		// a site that never chose runs on its own OpenAI account
+		$mode = isset( $settings['ai_mode'] ) && 'hyve_connect' === $settings['ai_mode'] ? 'hyve_connect' : 'self_hosted';
+
+		// Hyve searches Qdrant only while this flag is `active`; it turns
+		// the flag off after a connection error and keeps the saved account
+		$store = 'active' === get_option( 'hyve_qdrant_status', 'inactive' ) ? 'qdrant' : 'site_database';
+
 		$service = array(
-			// a site that never chose runs on its own OpenAI account
-			'mode'                 => isset( $settings['ai_mode'] ) && 'hyve_connect' === $settings['ai_mode'] ? 'hyve_connect' : 'self_hosted',
+			'mode'                 => $mode,
 			'openai_account'       => empty( $settings['api_key'] ) ? 'not_set' : 'set',
-			'knowledge_base_store' => empty( $settings['qdrant_api_key'] ) || empty( $settings['qdrant_endpoint'] ) ? 'site_database' : 'qdrant',
+			'qdrant_account'       => empty( $settings['qdrant_api_key'] ) || empty( $settings['qdrant_endpoint'] ) ? 'not_set' : 'set',
+			'knowledge_base_store' => 'hyve_connect' === $mode ? 'hyve_connect' : $store,
 			// true: the site's salts changed, so every saved service
 			// account reads as empty although it is stored
 			'saved_accounts_unreadable' => null,

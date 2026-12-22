@@ -33,7 +33,7 @@ class TI_Parrot_Updater {
 	 * Answers WordPress's update check for this plugin.
 	 *
 	 * @param array<string, mixed>|false $update      The answer so far.
-	 * @param array<string, string>      $plugin_data Plugin headers.
+	 * @param array<string, mixed>       $plugin_data Plugin headers.
 	 * @param string                     $plugin_file Plugin file, relative to the plugins folder.
 	 *
 	 * @return array<string, mixed>|false The released version and its ZIP; WordPress compares the version with the installed one.

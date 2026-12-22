@@ -32,9 +32,15 @@ class TI_Parrot_Landing_Kit {
 
 	const MAX_MAPPINGS = 30;
 
+	// across all domains, so that the section stays under the response cap
+	const MAX_SECTION_MAPPINGS = 200;
+
 	const MAX_STORE_PAGES = 20;
 
 	const MAX_TEXT_LENGTH = 200;
+
+	// for values the plugin picks from a fixed list
+	const MAX_NAME_LENGTH = 40;
 
 	/**
 	 * Whether WP Landing Kit has ever stored its data on this site.
@@ -71,8 +77,11 @@ class TI_Parrot_Landing_Kit {
 		}
 
 		$domains = array();
+		$budget  = self::MAX_SECTION_MAPPINGS;
 		foreach ( $posts as $post ) {
-			$domains[] = self::domain( $post, isset( $served[ $post->ID ] ) );
+			$domain    = self::domain( $post, isset( $served[ $post->ID ] ), min( self::MAX_MAPPINGS, $budget ) );
+			$budget   -= count( $domain['mappings'] );
+			$domains[] = $domain;
 		}
 
 		return array(
@@ -84,14 +93,16 @@ class TI_Parrot_Landing_Kit {
 	}
 
 	/**
-	 * One mapped domain.
+	 * One mapped domain. `mapping_count` is the full count, so a list cut
+	 * at the limit shows as shorter than it.
 	 *
 	 * @param WP_Post $post   The `mapped-domain` post.
 	 * @param bool    $served Whether the plugin's request lookup holds it.
+	 * @param int     $limit  How many mappings to list.
 	 *
 	 * @return array<string, mixed>
 	 */
-	static function domain( $post, $served ) {
+	static function domain( $post, $served, $limit ) {
 		$config   = json_decode( $post->post_content, true );
 		$readable = is_array( $config );
 		$settings = $readable && isset( $config['settings'] ) && is_array( $config['settings'] ) ? $config['settings'] : array();
@@ -102,11 +113,11 @@ class TI_Parrot_Landing_Kit {
 			'id'                => (int) $post->ID,
 			'host'              => self::text( $post->post_title ),
 			// only a published domain is active
-			'status'            => self::text( $post->post_status ),
+			'status'            => substr( self::text( $post->post_status ), 0, self::MAX_NAME_LENGTH ),
 			'served'            => $served,
 			// when false the plugin runs the domain on defaults it never stored
 			'mappings_readable' => $readable,
-			'enforced_protocol' => self::text( isset( $settings['enforced_protocol'] ) ? $settings['enforced_protocol'] : '' ),
+			'enforced_protocol' => self::name( $settings, 'enforced_protocol' ),
 			// these keep the main site's address in links on the mapped domain
 			'links_kept'        => self::switched_on( $settings, 'skip_links_replacement' ),
 			'menu_links_kept'   => self::switched_on( $settings, 'skip_menu_links_replacement' ),
@@ -125,8 +136,8 @@ class TI_Parrot_Landing_Kit {
 
 		$last = count( $mappings ) - 1;
 		foreach ( $mappings as $position => $mapping ) {
-			// past the cap only the fallback is kept: it decides every unmatched path
-			if ( ! is_array( $mapping ) || ( $position >= self::MAX_MAPPINGS - 1 && $position !== $last ) ) {
+			// past the limit only the fallback is kept: it decides every unmatched path
+			if ( ! is_array( $mapping ) || $limit < 1 || ( $position >= $limit - 1 && $position !== $last ) ) {
 				continue;
 			}
 			$role = 'path';
@@ -150,8 +161,8 @@ class TI_Parrot_Landing_Kit {
 	 * @return array<string, mixed>
 	 */
 	static function mapping( $mapping, $role ) {
-		$action = self::field( $mapping, 'action' );
-		$type   = self::field( $mapping, 'resource_type' );
+		$action = self::name( $mapping, 'action' );
+		$type   = self::name( $mapping, 'resource_type' );
 
 		$record = array(
 			'role'     => $role,
@@ -160,14 +171,15 @@ class TI_Parrot_Landing_Kit {
 			'action'   => $action,
 		);
 
-		if ( '' !== self::field( $mapping, 'language' ) ) {
-			$record['language'] = self::field( $mapping, 'language' );
+		if ( '' !== self::name( $mapping, 'language' ) ) {
+			$record['language'] = self::name( $mapping, 'language' );
 		}
 
 		if ( 'redirect' === $action ) {
 			// the address without its query string, which can carry anything
-			$record['redirect_url']    = self::text( strtok( self::field( $mapping, 'redirect_url' ), '?' ) );
-			$record['redirect_status'] = self::field( $mapping, 'redirect_status' );
+			$address                   = explode( '?', self::field( $mapping, 'redirect_url' ), 2 );
+			$record['redirect_url']    = $address[0];
+			$record['redirect_status'] = self::name( $mapping, 'redirect_status' );
 
 			return $record;
 		}
@@ -196,14 +208,14 @@ class TI_Parrot_Landing_Kit {
 	 */
 	static function target( $mapping, $type ) {
 		if ( 'post-type-archive' === $type ) {
-			return array( 'post_type' => self::field( $mapping, 'post_type' ) );
+			return array( 'post_type' => self::name( $mapping, 'post_type' ) );
 		}
 
 		if ( 'taxonomy-term-archive' === $type ) {
-			$term = get_term( (int) self::field( $mapping, 'term_id' ), self::field( $mapping, 'taxonomy' ) );
+			$term = get_term( (int) self::field( $mapping, 'term_id' ), self::name( $mapping, 'taxonomy' ) );
 
 			return array(
-				'taxonomy' => self::field( $mapping, 'taxonomy' ),
+				'taxonomy' => self::name( $mapping, 'taxonomy' ),
 				'term_id'  => (int) self::field( $mapping, 'term_id' ),
 				'slug'     => $term instanceof WP_Term ? $term->slug : null,
 			);
@@ -284,6 +296,19 @@ class TI_Parrot_Landing_Kit {
 	 */
 	static function field( $record, $name ) {
 		return isset( $record[ $name ] ) && is_scalar( $record[ $name ] ) ? self::text( $record[ $name ] ) : '';
+	}
+
+	/**
+	 * A stored value the plugin picks from a fixed list (an action, a
+	 * resource type, a post type), cut shorter than free text.
+	 *
+	 * @param array<string, mixed> $record Stored record.
+	 * @param string               $name   Field name.
+	 *
+	 * @return string
+	 */
+	static function name( $record, $name ) {
+		return substr( self::field( $record, $name ), 0, self::MAX_NAME_LENGTH );
 	}
 
 	/**
