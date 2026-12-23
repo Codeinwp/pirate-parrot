@@ -24,3 +24,9 @@ jobs:
         # the AWS_S3_BUCKET_DOWNLOADS secret points at a different bucket;
         # the plugin is served from https://verti-utils.s3.amazonaws.com/pirate-parrot.zip
         run: aws s3 cp artifact/pirate-parrot.zip "s3://verti-utils/pirate-parrot.zip" --acl public-read
+      - name: Upload the version file installed plugins read to offer the update
+        # after the ZIP, so a version is never announced before it can be downloaded
+        run: |
+          VERSION=$(sed -n 's/^ \* Version: *//p' pirate-parrot.php | head -n 1)
+          printf '{"version":"%s"}\n' "$VERSION" > artifact/pirate-parrot.json
+          aws s3 cp artifact/pirate-parrot.json "s3://verti-utils/pirate-parrot.json" --acl public-read --content-type application/json --cache-control max-age=300

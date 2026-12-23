@@ -277,6 +277,42 @@ class TI_Parrot_Product_Settings {
 					'wp_maintenance_mode_logger_flag' => true,
 				),
 			),
+			'wp-landing-kit' => array(
+				'label'   => 'WP Landing Kit',
+				'options' => array(
+					// license_key is out; an absent setting runs on its default
+					'wp_landing_kit_plugin_settings'   => array(
+						'mappable_post_types', 'redirect_mapped_urls_to_domain', 'add_response_headers',
+						'enforce_protocol_on_domains',
+					),
+					// no mapped domain is served unless the licence is valid
+					'wp_landing_kit_license_data'      => array( 'license', 'plan', 'is_expired', 'expires' ),
+					'wp_landing_kit_plugin_db_version' => true,
+				),
+			),
+			'hyve-lite' => array(
+				'label'   => 'Hyve',
+				'options' => array(
+					// the service accounts, the vector store and webhook
+					// addresses, and every message, prompt and form text are out
+					'hyve_settings'                   => array(
+						'ai_mode', 'chat_model', 'similarity_score_threshold', 'display_mode', 'display_rules',
+						'chat_enabled', 'chat_position', 'show_source_link', 'post_row_addon_enabled',
+						'privacy_notice_enabled', 'follow_up_questions', 'page_context_enabled',
+						'proactive_trigger', 'proactive_delay', 'proactive_scroll_depth', 'lead_capture_enabled',
+						'lead_trigger_pre_chat', 'lead_trigger_unanswered', 'lead_trigger_contact_request',
+						'skills_enabled', 'skills_allowed', 'webhook_events',
+					),
+					'hyve_license_data'               => array( 'license', 'plan', 'is_expired', 'expires' ),
+					// the last refusal of a service account; its message can quote part of the account
+					'hyve_open_ai_api_error'          => array( 'code', 'date' ),
+					'hyve_qdrant_api_error'           => array( 'code', 'date' ),
+					'hyve_qdrant_status'              => true,
+					'hyve_qdrant_migration'           => array( 'total', 'current', 'in_progress' ),
+					'hyve_connect_sync'               => array( 'total', 'current', 'in_progress', 'blocked', 'message', 'heartbeat', 'quota' ),
+					'hyve_knowledge_search_api_usage' => true,
+				),
+			),
 		);
 	}
 
@@ -383,6 +419,10 @@ class TI_Parrot_Product_Settings {
 	static function filter_value( $value, $allowed ) {
 		if ( true === $allowed ) {
 			return $value;
+		}
+		if ( is_object( $value ) ) {
+			// the licence row of every product is stored as an object
+			$value = (array) $value;
 		}
 		if ( ! is_array( $value ) ) {
 			// an allowlist was declared but the row is not an array — the
